@@ -34,7 +34,7 @@ nohup .venv/bin/python -m daemon.main >> data/daemon.out.log 2>&1 &
 echo $! > .daemon.pid
 
 echo "Starting API server..."
-nohup .venv/bin/uvicorn api.main:app --host 0.0.0.0 --port "$PORT" >> data/api.log 2>&1 &
+nohup .venv/bin/uvicorn api.main:app --host 127.0.0.1 --port "$PORT" >> data/api.log 2>&1 &
 echo $! > .api.pid
 
 for _ in $(seq 1 20); do

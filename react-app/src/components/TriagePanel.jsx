@@ -1,5 +1,5 @@
-import { useState, useCallback } from "react";
-import { reTriage, openPR, fetchPRDetails, setClaimed } from "../api";
+import { useState, useCallback, useEffect } from "react";
+import { reTriage, openPR, fetchPRDetails, setClaimed, verifyEligibility } from "../api";
 
 function Section({ title, children }) {
   return (
@@ -31,14 +31,21 @@ export default function TriagePanel({ issue, onClose, showToast }) {
   const [claiming, setClaiming] = useState(false);
   const [copied, setCopied] = useState(false);
   const [variantIx, setVariantIx] = useState(0);
+  const [eligibility, setEligibility] = useState(issue?.eligibility || null);
+  const [verifying, setVerifying] = useState(false);
+
+  useEffect(() => {
+    setEligibility(issue?.eligibility || null);
+  }, [issue?.id, issue?.eligibility]);
 
   const t = issue?.triage;
-  if (!issue || !t) return null;
-
-  const prUrl = t.pr_url;
-  const prStatus = t.pr_status;
-  const claimVariants = t.claim_variants?.length ? t.claim_variants : (t.claim_comment ? [t.claim_comment] : []);
-  const claimComment = claimVariants[variantIx] || t.claim_comment || "";
+  const prUrl = t?.pr_url;
+  const prStatus = t?.pr_status;
+  const claimVariants = t?.claim_variants?.length ? t.claim_variants : (t?.claim_comment ? [t.claim_comment] : []);
+  const engineCommentOk = !eligibility || (eligibility.status === "eligible" && !eligibility.stale);
+  const claimComment = !engineCommentOk
+    ? ""
+    : eligibility?.prepared_claim_comment || claimVariants[variantIx] || t?.claim_comment || "";
   const hasMultiple = claimVariants.length > 1;
 
   const cycleVariant = useCallback(() => {
@@ -122,6 +129,20 @@ export default function TriagePanel({ issue, onClose, showToast }) {
     });
   }, [claimComment, showToast]);
 
+  const handleVerifyNow = useCallback(async () => {
+    setVerifying(true);
+    try {
+      const data = await verifyEligibility(issue.id, true);
+      setEligibility(data);
+      showToast?.(`Claimability: ${data.status}`, data.status === "eligible" ? "success" : "info");
+    } catch (e) {
+      showToast?.(e?.message || "Verify now failed", "error");
+    }
+    setVerifying(false);
+  }, [issue?.id, showToast]);
+
+  if (!issue) return null;
+
   const renderMD = (text) => {
     if (!text) return null;
     const html = text
@@ -155,6 +176,53 @@ export default function TriagePanel({ issue, onClose, showToast }) {
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {eligibility && (
+            <Section title="Claimability">
+              <div className="bg-surface-2 border border-hairline rounded-md p-3 text-[12px] text-ink-muted space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-ink">Status: {eligibility.status}</span>
+                  <button
+                    onClick={handleVerifyNow}
+                    disabled={verifying || !eligibility.verify_now_enabled}
+                    title={eligibility.verify_now_disabled_reason || "Run a fresh verification"}
+                    className="text-xs font-medium px-[10px] py-[4px] rounded-md bg-surface-1 text-ink border border-hairline hover:bg-surface-3 transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    {verifying ? "Verifying…" : "Verify now"}
+                  </button>
+                </div>
+                {eligibility.stale && (
+                  <p className="text-warning">
+                    {eligibility.stale_warning || "This result is older than 15 minutes. Verify before acting."}
+                  </p>
+                )}
+                <div>Verified: {eligibility.verified_at || "not yet verified"}</div>
+                <div>Fingerprint: <span className="font-mono">{eligibility.state_fingerprint?.slice(0, 12) || "none"}</span></div>
+                {eligibility.reason_codes?.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {eligibility.reason_codes.map((code) => (
+                      <span key={code} className="px-[6px] py-[2px] rounded-full bg-surface-3 text-ink-subtle">
+                        {code}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {eligibility.evidence_summary && (
+                  <details className="text-[11px]">
+                    <summary className="cursor-pointer text-ink-subtle">Evidence summary</summary>
+                    <pre className="mt-1 whitespace-pre-wrap break-words text-ink-subtle">
+                      {JSON.stringify(eligibility.evidence_summary, null, 2)}
+                    </pre>
+                  </details>
+                )}
+                {!eligibility.verify_now_enabled && eligibility.verify_now_disabled_reason && (
+                  <p className="text-ink-tertiary">{eligibility.verify_now_disabled_reason}</p>
+                )}
+              </div>
+            </Section>
+          )}
+
+          {t && (
+          <>
           <Section title="🧩 What This Part Does">
             {renderMD(t.architecture_context)}
           </Section>
@@ -288,6 +356,8 @@ export default function TriagePanel({ issue, onClose, showToast }) {
           </div>
           {retriageMsg && (
             <p className="text-xs text-ink-muted mt-2 italic">{retriageMsg}</p>
+          )}
+          </>
           )}
         </div>
       </div>

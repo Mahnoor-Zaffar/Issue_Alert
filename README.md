@@ -191,7 +191,13 @@ Environment-driven configuration via `.env` (see `.env.example`):
 | `MAX_ISSUE_COMMENTS` | No | `5` | Max commentary before considered claimed (`0` = untouched) |
 | `MIN_REPO_STARS` | No | `1000` | Star threshold for candidate repos |
 | `DATABASE_PATH` | No | `./data/triage.db` | SQLite location |
-| `API_HOST` / `API_PORT` | No | `127.0.0.1` / `8090` | Bind address |
+| `API_HOST` / `API_PORT` | No | `127.0.0.1` / `8090` | Bind address. The dashboard binds only to loopback; a reverse proxy is out of scope. |
+| `CLAIMABILITY_ENGINE_ENABLED` | No | `false` | Shadow mode until verified; `true` makes the engine authoritative. |
+| `CLAIMABILITY_FRESHNESS_MINUTES` | No | `15` | Result lifetime used by dispatch, claim comments and the UI. |
+| `CLAIMABILITY_VERIFY_BUDGET_PERCENT` | No | `30` | Share of each GitHub quota pool kept for verification. |
+| `CLAIMABILITY_MAX_CONCURRENCY` | No | `4` | Parallel live checks, from 1 to 16. |
+| `CLAIMABILITY_CLAIM_PATTERNS` | No | built in | JSON list of case-insensitive claim regexes. |
+| `CLAIMABILITY_CLAIM_COMMENT_TEMPLATE` | No | built in | Template for the prepared, never posted, claim comment. |
 
 Discovery preferences are also editable from the **Preferences** panel at runtime. Repository scope is split into **priority repos** (tracked first) and **general repos** (secondary breadth).
 

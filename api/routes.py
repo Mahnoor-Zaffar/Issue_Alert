@@ -5,6 +5,7 @@ import hmac
 import json
 import logging
 import re
+import secrets
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,6 +17,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
+from claimability.service import get_engine
 from config.settings import settings
 from daemon.pr_discovery import pull_from_webhook_is_new
 from daemon.reviewer import post_review_comment
@@ -80,6 +82,19 @@ class RepoBody(BaseModel):
 
 class TriageQueueBody(BaseModel):
     limit: int = 10
+
+
+class VerifyBody(BaseModel):
+    force: bool = False
+
+
+_LOCAL_HOSTS = {"127.0.0.1", "::1", "testclient"}
+
+
+def _require_localhost(request: Request) -> None:
+    host = request.client.host if request.client else ""
+    if host not in _LOCAL_HOSTS:
+        raise HTTPException(status_code=403, detail="Localhost only")
 
 
 @router.get("/")
@@ -200,12 +215,31 @@ async def api_top_picks(limit: int = 3):
     return {"top_picks": get_top_picks(limit)}
 
 
-@router.get("/api/issues/{issue_id}")
-async def api_get_issue(issue_id: int):
+@router.post("/api/issues/{issue_id}/verify")
+async def api_verify_issue(issue_id: int, request: Request, body: VerifyBody | None = None):
+    _require_localhost(request)
     issue = get_issue(issue_id)
     if not issue:
         raise HTTPException(status_code=404, detail="Issue not found")
-    return issue
+    force = bool(body.force) if body else False
+    try:
+        return await get_engine().verify(issue["github_id"], force=force, issue=issue, source="api")
+    except Exception as exc:
+        logger.exception("Claimability verifier unavailable for issue %s", issue_id)
+        raise HTTPException(status_code=503, detail=f"Verifier unavailable: {type(exc).__name__}") from exc
+
+
+@router.get("/api/issues/{issue_id}")
+async def api_get_issue(issue_id: int, request: Request):
+    _require_localhost(request)
+    issue = get_issue(issue_id)
+    if not issue:
+        raise HTTPException(status_code=404, detail="Issue not found")
+    eligibility = await get_engine().panel(issue["github_id"], force=False)
+    eligibility["stale_warning"] = (
+        "This result is older than 15 minutes. Verify before acting." if eligibility.get("stale") else None
+    )
+    return {**issue, "eligibility": eligibility}
 
 
 @router.post("/api/issues/{issue_id}/bookmark")
@@ -247,9 +281,15 @@ async def api_claim_issue(issue_id: int, body: FlagBody):
 
 
 @router.get("/api/health")
-async def api_health():
+async def api_health(request: Request):
+    _require_localhost(request)
     stats = get_stats()
-    return {"status": "ok", "pr_stats": get_pr_stats(), **stats}
+    return {
+        "status": "ok",
+        "pr_stats": get_pr_stats(),
+        **stats,
+        **get_engine().health(),
+    }
 
 
 @router.get("/api/rate-limit")
@@ -702,9 +742,14 @@ async def api_save_preferences(body: PreferencesBody):
 
 
 @router.post("/api/trigger-poll")
-async def api_trigger_poll():
+async def api_trigger_poll(request: Request):
+    _require_localhost(request)
     request_poll()
-    return {"status": "poll_requested", "message": "Daemon will poll on next check (within ~1s)"}
+    return {
+        "request_id": secrets.token_hex(8),
+        "queued": True,
+        "reason": "Poll requested by API client; daemon checks within about one second",
+    }
 
 
 @router.post("/api/admin/clear-data")

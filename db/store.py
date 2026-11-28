@@ -79,7 +79,55 @@ MIGRATIONS = [
     "CREATE INDEX IF NOT EXISTS idx_pulls_state ON pulls(state)",
     "CREATE INDEX IF NOT EXISTS idx_pulls_updated_at ON pulls(updated_at)",
     "CREATE INDEX IF NOT EXISTS idx_pr_reviews_pull_id ON pr_reviews(pull_id)",
+    "CREATE TABLE IF NOT EXISTS schema_migrations ("
+    " version TEXT PRIMARY KEY,"
+    " applied_at TEXT NOT NULL DEFAULT (datetime('now'))"
+    ")",
+    "CREATE TABLE IF NOT EXISTS issue_eligibility ("
+    " github_id INTEGER PRIMARY KEY,"
+    " status TEXT NOT NULL,"
+    " reason_codes TEXT NOT NULL DEFAULT '[]',"
+    " evidence TEXT NOT NULL DEFAULT '{}',"
+    " state_fingerprint TEXT NOT NULL,"
+    " verified_at TEXT NOT NULL,"
+    " expires_at TEXT NOT NULL,"
+    " created_at TEXT NOT NULL,"
+    " updated_at TEXT NOT NULL,"
+    " github_updated_at TEXT,"
+    " prepared_claim_comment TEXT,"
+    " rest_etag TEXT,"
+    " rest_last_modified TEXT,"
+    " last_notified_fingerprint TEXT"
+    ")",
+    "CREATE TABLE IF NOT EXISTS eligibility_events ("
+    " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    " github_id INTEGER NOT NULL,"
+    " event_type TEXT NOT NULL,"
+    " status TEXT NOT NULL,"
+    " reason_codes TEXT NOT NULL DEFAULT '[]',"
+    " state_fingerprint TEXT NOT NULL,"
+    " evidence TEXT NOT NULL DEFAULT '{}',"
+    " source TEXT NOT NULL,"
+    " created_at TEXT NOT NULL,"
+    " channel TEXT"
+    ")",
+    "CREATE INDEX IF NOT EXISTS idx_issue_eligibility_status_expires ON issue_eligibility(status, expires_at)",
+    "CREATE INDEX IF NOT EXISTS idx_eligibility_events_github_id_created ON eligibility_events(github_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_eligibility_events_fingerprint"
+    " ON eligibility_events(github_id, state_fingerprint, event_type, channel)",
+    "INSERT OR IGNORE INTO schema_migrations (version)"
+    " SELECT 'claimability_0001'"
+    " WHERE (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'issue_eligibility') = 1"
+    " AND (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'eligibility_events') = 1"
+    " AND (SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'"
+    " AND name = 'idx_issue_eligibility_status_expires') = 1"
+    " AND (SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'"
+    " AND name = 'idx_eligibility_events_github_id_created') = 1"
+    " AND (SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'"
+    " AND name = 'idx_eligibility_events_fingerprint') = 1",
 ]
+
+CLAIMABILITY_MIGRATION_VERSION = "claimability_0001"
 
 
 def _utcnow() -> str:
@@ -198,12 +246,34 @@ def _ensure_indexes(conn: sqlite3.Connection) -> None:
             pass
 
 
+def _validate_claimability_schema(conn: sqlite3.Connection) -> None:
+    required_tables = {"issue_eligibility", "eligibility_events", "schema_migrations"}
+    required_indexes = {
+        "idx_issue_eligibility_status_expires",
+        "idx_eligibility_events_github_id_created",
+        "idx_eligibility_events_fingerprint",
+    }
+    found = {
+        row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')").fetchall()
+    }
+    missing = sorted((required_tables | required_indexes) - found)
+    marker = conn.execute(
+        "SELECT 1 FROM schema_migrations WHERE version = ?",
+        (CLAIMABILITY_MIGRATION_VERSION,),
+    ).fetchone()
+    if missing or not marker:
+        details = f"missing objects: {', '.join(missing)}" if missing else "migration marker missing"
+        raise RuntimeError(f"Claimability migration validation failed ({details})")
+
+
 def init_db() -> None:
     with get_connection() as conn:
         conn.executescript(SCHEMA_PATH.read_text())
         _migrate(conn)
         _ensure_indexes(conn)
+        _validate_claimability_schema(conn)
     purge_stale_issues()
+    purge_old_eligibility_events()
 
 
 def is_issue_seen(github_id: int) -> bool:
@@ -218,6 +288,281 @@ def mark_issue_seen(github_id: int) -> None:
             "INSERT OR IGNORE INTO seen_issues (github_id) VALUES (?)",
             (github_id,),
         )
+
+
+@contextmanager
+def _optional_connection(conn: sqlite3.Connection | None):
+    if conn is not None:
+        yield conn
+        return
+    with get_connection() as owned:
+        yield owned
+
+
+def _decode_json(value: str | None, default: Any) -> Any:
+    if not value:
+        return default
+    try:
+        return json.loads(value)
+    except TypeError, json.JSONDecodeError:
+        return default
+
+
+def _eligibility_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "github_id": row["github_id"],
+        "status": row["status"],
+        "reason_codes": _decode_json(row["reason_codes"], []),
+        "evidence": _decode_json(row["evidence"], {}),
+        "state_fingerprint": row["state_fingerprint"],
+        "verified_at": row["verified_at"],
+        "expires_at": row["expires_at"],
+        "github_updated_at": row["github_updated_at"],
+        "prepared_claim_comment": row["prepared_claim_comment"],
+        "rest_etag": row["rest_etag"],
+        "rest_last_modified": row["rest_last_modified"],
+        "last_notified_fingerprint": row["last_notified_fingerprint"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def get_issue_by_github_id(github_id: int) -> dict[str, Any] | None:
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT i.*,
+                   t.architecture_context, t.issue_breakdown,
+                   t.action_plan, t.raw_response AS triage_raw,
+                   t.difficulty, t.pr_url, t.pr_head_sha,
+                   t.pr_status, t.pr_checked_at,
+                   t.claim_comment
+            FROM issues i
+            LEFT JOIN triage_reports t ON t.issue_id = i.id
+            WHERE i.github_id = ?
+            """,
+            (github_id,),
+        ).fetchone()
+        return _row_to_issue(row) if row else None
+
+
+def get_eligibility(github_id: int, conn: sqlite3.Connection | None = None) -> dict[str, Any] | None:
+    with _optional_connection(conn) as active:
+        row = active.execute("SELECT * FROM issue_eligibility WHERE github_id = ?", (github_id,)).fetchone()
+        return _eligibility_row_to_dict(row) if row else None
+
+
+def upsert_eligibility(result: dict[str, Any], conn: sqlite3.Connection | None = None) -> None:
+    """Write one current eligibility row. Caller owns the transaction when conn is given."""
+    now = _utcnow()
+    with _optional_connection(conn) as active:
+        active.execute(
+            """
+            INSERT INTO issue_eligibility (
+                github_id, status, reason_codes, evidence, state_fingerprint,
+                verified_at, expires_at, created_at, updated_at,
+                github_updated_at, prepared_claim_comment, rest_etag, rest_last_modified
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(github_id) DO UPDATE SET
+                status = excluded.status,
+                reason_codes = excluded.reason_codes,
+                evidence = excluded.evidence,
+                state_fingerprint = excluded.state_fingerprint,
+                verified_at = excluded.verified_at,
+                expires_at = excluded.expires_at,
+                updated_at = excluded.updated_at,
+                github_updated_at = COALESCE(excluded.github_updated_at, issue_eligibility.github_updated_at),
+                prepared_claim_comment = excluded.prepared_claim_comment,
+                rest_etag = COALESCE(excluded.rest_etag, issue_eligibility.rest_etag),
+                rest_last_modified = COALESCE(
+                    excluded.rest_last_modified, issue_eligibility.rest_last_modified
+                )
+            """,
+            (
+                result["github_id"],
+                result["status"],
+                json.dumps(result.get("reason_codes", [])),
+                json.dumps(result.get("evidence", {})),
+                result["state_fingerprint"],
+                result["verified_at"],
+                result["expires_at"],
+                now,
+                now,
+                result.get("github_updated_at"),
+                result.get("prepared_claim_comment"),
+                result.get("rest_etag"),
+                result.get("rest_last_modified"),
+            ),
+        )
+
+
+def append_eligibility_event(event: dict[str, Any], conn: sqlite3.Connection | None = None) -> int:
+    """Append one decision or notification event. Caller owns the transaction when conn is given."""
+    with _optional_connection(conn) as active:
+        cursor = active.execute(
+            """
+            INSERT INTO eligibility_events (
+                github_id, event_type, status, reason_codes, state_fingerprint,
+                evidence, source, created_at, channel
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event["github_id"],
+                event["event_type"],
+                event["status"],
+                json.dumps(event.get("reason_codes", [])),
+                event["state_fingerprint"],
+                json.dumps(event.get("evidence", {})),
+                event["source"],
+                _utcnow(),
+                event.get("channel"),
+            ),
+        )
+        return int(cursor.lastrowid)
+
+
+def get_eligibility_history(github_id: int, limit: int = 20) -> list[dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, event_type, status, reason_codes, state_fingerprint,
+                   evidence, created_at, channel
+            FROM eligibility_events WHERE github_id = ? ORDER BY id DESC LIMIT ?
+            """,
+            (github_id, limit),
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "event_type": row["event_type"],
+            "status": row["status"],
+            "reason_codes": _decode_json(row["reason_codes"], []),
+            "state_fingerprint": row["state_fingerprint"],
+            "evidence": _decode_json(row["evidence"], {}),
+            "created_at": row["created_at"],
+            "channel": row["channel"],
+        }
+        for row in rows
+    ]
+
+
+def has_eligibility_event(
+    github_id: int,
+    state_fingerprint: str,
+    event_type: str,
+    channel: str | None = None,
+    days: int = 90,
+) -> bool:
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT 1 FROM eligibility_events
+            WHERE github_id = ? AND state_fingerprint = ? AND event_type = ?
+              AND (? IS NULL OR channel IS ?)
+              AND created_at >= ?
+            LIMIT 1
+            """,
+            (github_id, state_fingerprint, event_type, channel, channel, cutoff),
+        ).fetchone()
+        return row is not None
+
+
+def has_notification_for_state(
+    github_id: int,
+    state_fingerprint: str,
+    channel: str,
+    last_notified_fingerprint: str | None,
+    *,
+    days: int = 90,
+) -> bool:
+    """Check the full dedupe tuple for one notification channel."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT evidence FROM eligibility_events
+            WHERE github_id = ? AND state_fingerprint = ? AND event_type = ?
+              AND channel = ? AND created_at >= ?
+            """,
+            (github_id, state_fingerprint, "notification_sent", channel, cutoff),
+        ).fetchall()
+    for row in rows:
+        dedupe = _decode_json(row["evidence"], {}).get("dedupe") or {}
+        if isinstance(dedupe, dict):
+            sentinel = dedupe.get("last_notified_fingerprint")
+        elif isinstance(dedupe, list) and len(dedupe) >= 4:
+            sentinel = dedupe[3]
+        else:
+            continue
+        if sentinel is None and isinstance(dedupe, list) and len(dedupe) >= 4:
+            sentinel = state_fingerprint
+        if sentinel == last_notified_fingerprint:
+            return True
+    return False
+
+
+def set_last_notified_fingerprint(github_id: int, state_fingerprint: str) -> None:
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE issue_eligibility SET last_notified_fingerprint = ?, updated_at = ? WHERE github_id = ?",
+            (state_fingerprint, _utcnow(), github_id),
+        )
+
+
+def get_last_forced_refresh_at(github_id: int, *, within_seconds: int = 60) -> str | None:
+    cutoff = (datetime.now(timezone.utc) - timedelta(seconds=within_seconds)).strftime("%Y-%m-%d %H:%M:%S")
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT created_at FROM eligibility_events
+            WHERE github_id = ? AND source = 'api'
+              AND json_extract(evidence, '$.force') = 1
+              AND created_at >= ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (github_id, cutoff),
+        ).fetchone()
+    return row["created_at"] if row else None
+
+
+def purge_old_eligibility_events(days: int = 90) -> int:
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    with get_connection() as conn:
+        cursor = conn.execute("DELETE FROM eligibility_events WHERE created_at < ?", (cutoff,))
+        return int(cursor.rowcount)
+
+
+def get_uncertain_retry_candidates(limit: int = 20) -> list[int]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT e.github_id, MAX(CAST(json_extract(e.evidence, '$.attempts') AS INTEGER)) AS attempts
+            FROM eligibility_events e
+            JOIN issue_eligibility i ON i.github_id = e.github_id
+            WHERE e.status = 'uncertain'
+              AND e.event_type IN ('verification_failed', 'verification_uncertain')
+              AND i.status = 'uncertain'
+            GROUP BY e.github_id
+            HAVING COALESCE(attempts, 0) < 3
+            ORDER BY MAX(e.id) ASC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    return [int(row["github_id"]) for row in rows]
+
+
+def get_engine_health() -> dict[str, Any]:
+    with get_connection() as conn:
+        last = conn.execute("SELECT MAX(verified_at) AS last_decision_at FROM issue_eligibility").fetchone()
+        uncertain = conn.execute(
+            "SELECT COUNT(*) AS total FROM issue_eligibility WHERE status = 'uncertain'"
+        ).fetchone()
+    return {
+        "last_decision_at": last["last_decision_at"] if last else None,
+        "uncertain_count": int(uncertain["total"]) if uncertain else 0,
+    }
 
 
 def compute_score(issue: dict[str, Any]) -> float:

@@ -16,6 +16,10 @@ from daemon.rate_limiter import GitHubRateLimiter
 logger = logging.getLogger(__name__)
 
 
+class DegradedModelError(RuntimeError):
+    """Raised when the review model is unavailable. Eligibility ignores this state."""
+
+
 class ArchivedRepoError(Exception):
     """Raised when review is requested for an archived (read-only) repo."""
 
@@ -61,8 +65,8 @@ Looks solid — happy to re-review once the edge-case test is added.
 class PRReviewer:
     """Produces constructive community PR reviews using the LLM."""
 
-    def __init__(self) -> None:
-        self._llm = AsyncOpenAI(
+    def __init__(self, llm: Any | None = None) -> None:
+        self._llm = llm or AsyncOpenAI(
             api_key=settings.llm_api_key,
             base_url=settings.llm_base_url,
             default_headers={

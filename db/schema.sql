@@ -143,5 +143,45 @@ CREATE TABLE IF NOT EXISTS general_repos (
     is_user_added    INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version          TEXT PRIMARY KEY,
+    applied_at       TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS issue_eligibility (
+    github_id               INTEGER PRIMARY KEY,
+    status                  TEXT NOT NULL,
+    reason_codes            TEXT NOT NULL DEFAULT '[]',
+    evidence                TEXT NOT NULL DEFAULT '{}',
+    state_fingerprint       TEXT NOT NULL,
+    verified_at             TEXT NOT NULL,
+    expires_at              TEXT NOT NULL,
+    created_at              TEXT NOT NULL,
+    updated_at              TEXT NOT NULL,
+    github_updated_at       TEXT,
+    prepared_claim_comment  TEXT,
+    rest_etag               TEXT,
+    rest_last_modified      TEXT,
+    last_notified_fingerprint TEXT
+);
+
+CREATE TABLE IF NOT EXISTS eligibility_events (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    github_id           INTEGER NOT NULL,
+    event_type          TEXT NOT NULL,
+    status              TEXT NOT NULL,
+    reason_codes        TEXT NOT NULL DEFAULT '[]',
+    state_fingerprint   TEXT NOT NULL,
+    evidence            TEXT NOT NULL DEFAULT '{}',
+    source              TEXT NOT NULL,
+    created_at          TEXT NOT NULL,
+    channel             TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_issue_eligibility_status_expires ON issue_eligibility(status, expires_at);
+CREATE INDEX IF NOT EXISTS idx_eligibility_events_github_id_created ON eligibility_events(github_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_eligibility_events_fingerprint
+    ON eligibility_events(github_id, state_fingerprint, event_type, channel);
+
 INSERT OR IGNORE INTO daemon_state (id) VALUES (1);
 INSERT OR IGNORE INTO user_preferences (id) VALUES (1);

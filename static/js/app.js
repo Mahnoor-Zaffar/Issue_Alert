@@ -198,7 +198,23 @@ function buildCard(issue) {
 
 function renderPanelBody(issue) {
   const t = issue.triage;
-  if (!t) return `<p class="triage-pending-msg">No triage report available.</p>`;
+  const e = issue.eligibility;
+  const eligibilityHtml = e
+    ? `<div class="panel-section">
+        <h3>Claimability</h3>
+        <div style="border:1px solid var(--hairline);border-radius:8px;padding:12px;font-size:0.85rem;line-height:1.5">
+          <div><strong>Status:</strong> ${escapeHtml(e.status)}</div>
+          <div><strong>Verified:</strong> ${escapeHtml(e.verified_at || "not yet verified")}</div>
+          <div><strong>Fingerprint:</strong> ${escapeHtml((e.state_fingerprint || "none").slice(0, 12))}</div>
+          ${e.stale ? `<p style="color:var(--warning)">${escapeHtml(e.stale_warning || "This result is older than 15 minutes. Verify before acting.")}</p>` : ""}
+          ${(e.reason_codes || []).length ? `<div>${e.reason_codes.map((code) => `<span class="tag">${escapeHtml(code)}</span>`).join(" ")}</div>` : ""}
+          ${e.evidence_summary ? `<pre style="white-space:pre-wrap;font-size:0.75rem;margin:8px 0 0">${escapeHtml(JSON.stringify(e.evidence_summary, null, 2))}</pre>` : ""}
+          ${e.verify_now_disabled_reason ? `<p style="color:var(--ink-subtle)">${escapeHtml(e.verify_now_disabled_reason)}</p>` : ""}
+          <button class="btn" style="font-size:0.8rem;margin-top:8px" onclick="verifyNow(${issue.id})" ${e.verify_now_enabled ? "" : "disabled"}>Verify now</button>
+        </div>
+      </div>`
+    : "";
+  if (!t) return eligibilityHtml || `<p class="triage-pending-msg">No triage report available.</p>`;
 
   const sections = [
     { title: "🧩 What This Part of the Code Does", content: t.architecture_context },
@@ -216,11 +232,13 @@ function renderPanelBody(issue) {
     )
     .join("");
 
-  const commentSection = t.claim_comment
+  const claimOk = !e || (e.status === "eligible" && !e.stale);
+  const claimText = claimOk ? (e?.prepared_claim_comment || t.claim_comment) : "";
+  const commentSection = claimText
     ? `<div class="panel-section">
         <h3>💬 Comment to Get Assigned</h3>
         <div style="background:rgba(61,220,132,0.08);border:1px solid rgba(61,220,132,0.2);padding:12px;border-radius:8px;position:relative">
-          <div style="font-size:0.9rem;line-height:1.5;margin-bottom:8px">${escapeHtml(t.claim_comment)}</div>
+          <div style="font-size:0.9rem;line-height:1.5;margin-bottom:8px">${escapeHtml(claimText)}</div>
           <button class="btn btn-primary" style="font-size:0.8rem" onclick="copyClaimComment(${issue.id})" id="btn-copy-${issue.id}">📋 Copy</button>
         </div>
       </div>`
@@ -247,12 +265,31 @@ function renderPanelBody(issue) {
     prSection = `<div style="margin-top:16px"><button class="btn btn-primary" onclick="openPR(${issue.id})" id="btn-open-pr-${issue.id}">🤖 Open Draft PR</button></div>`;
   }
 
-  return html + commentSection + retriageBtn + prSection;
+  return eligibilityHtml + html + commentSection + retriageBtn + prSection;
+}
+
+async function verifyNow(id) {
+  const issue = issueMap.get(id) || priorityMap.get(id);
+  if (!issue) return;
+  try {
+    const res = await fetch(apiUrl(`/api/issues/${id}/verify`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: true }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    issue.eligibility = await res.json();
+    document.getElementById("panel-body").innerHTML = renderPanelBody(issue);
+  } catch (err) {
+    alert(`Verify now failed: ${err.message}`);
+  }
 }
 
 function copyClaimComment(id) {
   const issue = issueMap.get(id) || priorityMap.get(id);
-  const text = issue && (issue.triage && issue.triage.claim_comment || issue.claim_comment);
+  const e = issue?.eligibility;
+  const claimOk = !e || (e.status === "eligible" && !e.stale);
+  const text = claimOk && issue && (e?.prepared_claim_comment || (issue.triage && issue.triage.claim_comment) || issue.claim_comment);
   if (!text) return;
   navigator.clipboard.writeText(text).then(() => {
     const btn = document.getElementById(`btn-copy-${id}`);
@@ -292,9 +329,17 @@ function animateStatusComplete(pill) {
 
 /* ───── Slide-out Panel ───── */
 
-function openTriagePanel(id) {
+async function openTriagePanel(id) {
   const issue = issueMap.get(id) || priorityMap.get(id);
-  if (!issue || !issue.triage) return;
+  if (!issue) return;
+  if (!issue.triage) {
+    try {
+      const res = await fetch(apiUrl(`/api/issues/${id}`));
+      if (res.ok) Object.assign(issue, await res.json());
+    } catch {
+      // Keep the list row if the detail call fails.
+    }
+  }
 
   document.getElementById("panel-title").textContent = issue.title;
   document.getElementById("panel-repo").textContent = issue.repo_full_name;

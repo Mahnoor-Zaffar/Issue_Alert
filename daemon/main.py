@@ -9,6 +9,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from claimability import policy
+from claimability.service import ClaimabilityService, get_engine
 from config.settings import settings
 from daemon.context_extractor import extract_repo_context
 from daemon.notifier import notify_issue_digest, notify_new_issue, notify_pr_review
@@ -22,21 +24,25 @@ from daemon.pr_discovery import PRDiscovery
 from daemon.reviewer import ArchivedRepoError, PRReviewer
 from daemon.triage import TriageEngine
 from db.store import (
+    append_eligibility_event,
     count_auto_reviews_today,
     delete_pull,
     dequeue_triage,
     enqueue_triage,
     fetch_pending_webhooks,
+    get_eligibility,
     get_errored_issues_for_retry,
     get_fresh_pulls_for_auto_review,
     get_general_repos,
     get_issue,
+    get_issue_by_github_id,
     get_pending_triage_requests,
     get_preferences,
     get_priority_repos,
     get_prs_pending_checks,
     get_pulls_needing_review,
     get_triage_candidates,
+    has_notification_for_state,
     increment_retry_count,
     init_db,
     insert_issue,
@@ -56,6 +62,7 @@ from db.store import (
     resync_issue_priority_flags,
     save_pr_review,
     set_general_repo_flags,
+    set_last_notified_fingerprint,
     set_priority_repo_flags,
     update_issue_status,
     update_poll_state,
@@ -241,58 +248,187 @@ def _passes_quality_gate(issue: dict[str, Any]) -> bool:
     return True
 
 
-async def process_issue(issue_data: dict[str, Any], triage_engine: TriageEngine, notify: bool = True) -> bool:
+async def process_issue(
+    issue_data: dict[str, Any],
+    triage_engine: TriageEngine,
+    *,
+    engine: ClaimabilityService | None = None,
+    notify: bool = True,
+) -> bool:
+    """One decision path for discovery, webhooks and manual polls."""
     github_id = issue_data["github_id"]
-    if is_issue_seen(github_id):
+    was_seen = is_issue_seen(github_id)
+    claimability = engine or get_engine()
+    previous = get_eligibility(github_id)
+    if was_seen and previous and previous["status"] == "eligible" and not policy.freshness_of(previous)["stale"]:
         return False
 
-    if not passes_claim_verification(
+    result = await claimability.verify(
+        github_id,
+        force=bool(issue_data.get("webhook_event") or issue_data.get("refresh_requested")),
+        issue=issue_data,
+        source="webhook" if issue_data.get("webhook_event") else "poll",
+    )
+    legacy_ok = passes_claim_verification(
         issue_data,
         skip_created_check=bool(issue_data.get("is_small_target") or issue_data.get("is_long_window")),
-    ):
-        mark_issue_seen(github_id)
+    )
+    if not settings.claimability_engine_enabled and result["status"] != "eligible" and legacy_ok:
         logger.info(
-            "Skipping issue %s — failed claim verification (assigned, commented, or linked PR)",
+            "Claimability shadow mismatch for %s: legacy=eligible engine=%s reasons=%s",
             github_id,
+            result["status"],
+            result["reason_codes"],
         )
+    authoritative_ok = (
+        result["status"] == "eligible" and not result["stale"] if settings.claimability_engine_enabled else legacy_ok
+    )
+    if not authoritative_ok:
+        mark_issue_seen(github_id)
+        logger.info("Skipping issue %s — claimability result %s", github_id, result["status"])
         return False
 
+    existing = get_issue_by_github_id(github_id)
     issue_id = insert_issue(issue_data)
     mark_issue_seen(github_id)
-    logger.info("New issue #%d: %s", issue_id, issue_data["title"])
+    if not existing:
+        logger.info("New issue #%d: %s", issue_id, issue_data["title"])
+        update_issue_status(issue_id, "pending")
 
     if notify:
-        notify_new_issue(
-            issue_data["title"],
-            issue_data["repo_full_name"],
-            issue_data["html_url"],
-            priority=issue_data.get("is_priority", False),
-        )
-    update_issue_status(issue_id, "pending")
+        await _dispatch_issue_notifications([issue_data], claimability)
 
     return True
 
 
-def _dispatch_issue_notifications(issues: list[dict[str, Any]]) -> None:
-    """Notify individually up to the configured cap, then send one digest."""
+async def _macos_sender(issue: dict[str, Any]) -> None:
+    notify_new_issue(
+        issue["title"],
+        issue["repo_full_name"],
+        issue["html_url"],
+        priority=issue.get("is_priority", False),
+    )
+
+
+async def _dispatch_issue_notifications(
+    issues: list[dict[str, Any]],
+    engine: ClaimabilityService | None = None,
+) -> None:
+    """Force a fresh check before every send, with one cap for the whole cycle."""
+    claimability = engine or get_engine()
     cap = max(0, settings.max_notifications_per_cycle)
     for issue in issues[:cap]:
-        notify_new_issue(
-            issue["title"],
-            issue["repo_full_name"],
-            issue["html_url"],
-            priority=issue.get("is_priority", False),
+        outcome = await claimability.dispatch(
+            issue["github_id"],
+            issue=issue,
+            channels=("dashboard", "macos"),
+            senders={"macos": _macos_sender},
         )
+        logger.info("Notification dispatch for %s: %s", issue["github_id"], outcome)
+
     deferred = issues[cap:]
-    if deferred:
-        notify_issue_digest(deferred, priority=any(issue.get("is_priority") for issue in deferred))
-        logger.info("Batched %d notification(s) into a digest", len(deferred))
+    if not deferred:
+        return
+    eligible_deferred = []
+    for issue in deferred:
+        result = await claimability.verify(issue["github_id"], force=True, issue=issue, source="digest")
+        if result["status"] == "eligible" and not result["stale"]:
+            eligible_deferred.append(issue)
+    if not eligible_deferred:
+        return
+    for issue in eligible_deferred:
+        await claimability.dispatch(
+            issue["github_id"],
+            issue=issue,
+            channels=("dashboard",),
+            senders={},
+        )
+    to_digest: list[dict[str, Any]] = []
+    for issue in eligible_deferred:
+        row = get_eligibility(issue["github_id"]) or {}
+        fingerprint = row.get("state_fingerprint", "")
+        already_sent = has_notification_for_state(
+            issue["github_id"],
+            fingerprint,
+            "macos",
+            row.get("last_notified_fingerprint"),
+        )
+        if already_sent:
+            continue
+        append_eligibility_event(
+            {
+                "github_id": issue["github_id"],
+                "event_type": "notification_pending",
+                "status": "eligible",
+                "reason_codes": [],
+                "state_fingerprint": fingerprint,
+                "evidence": {
+                    "channel": "macos",
+                    "digest": True,
+                    "dedupe": {
+                        "github_id": issue["github_id"],
+                        "state_fingerprint": fingerprint,
+                        "channel": "macos",
+                        "last_notified_fingerprint": fingerprint,
+                    },
+                },
+                "source": "digest",
+                "channel": "macos",
+            }
+        )
+        to_digest.append(issue)
+    if not to_digest:
+        return
+    try:
+        notify_issue_digest(to_digest, priority=any(issue.get("is_priority") for issue in to_digest))
+    except Exception as exc:
+        logger.warning("Claimability digest delivery failed: %s", exc)
+        for issue in to_digest:
+            append_eligibility_event(
+                {
+                    "github_id": issue["github_id"],
+                    "event_type": "notification_failed",
+                    "status": "uncertain",
+                    "reason_codes": ["VERIFICATION_FAILED"],
+                    "state_fingerprint": (get_eligibility(issue["github_id"]) or {}).get("state_fingerprint", ""),
+                    "evidence": {"channel": "macos", "digest": True, "error_class": type(exc).__name__},
+                    "source": "digest",
+                    "channel": "macos",
+                }
+            )
+        return
+    for issue in to_digest:
+        fingerprint = (get_eligibility(issue["github_id"]) or {}).get("state_fingerprint", "")
+        append_eligibility_event(
+            {
+                "github_id": issue["github_id"],
+                "event_type": "notification_sent",
+                "status": "eligible",
+                "reason_codes": [],
+                "state_fingerprint": fingerprint,
+                "evidence": {
+                    "channel": "macos",
+                    "digest": True,
+                    "dedupe": {
+                        "github_id": issue["github_id"],
+                        "state_fingerprint": fingerprint,
+                        "channel": "macos",
+                        "last_notified_fingerprint": fingerprint,
+                    },
+                },
+                "source": "digest",
+                "channel": "macos",
+            }
+        )
+        set_last_notified_fingerprint(issue["github_id"], fingerprint)
+    logger.info("Batched %d notification(s) into a digest", len(to_digest))
 
 
 async def process_webhooks(
     poller: GitHubPoller,
     triage_engine: TriageEngine,
     pr_discovery: PRDiscovery | None = None,
+    engine: ClaimabilityService | None = None,
 ) -> list[dict[str, Any]]:
     """Drain queued webhooks and return the issues that were newly inserted."""
     processed = 0
@@ -319,7 +455,7 @@ async def process_webhooks(
                 )
             continue
         issue_data = poller.issue_from_webhook(payload)
-        if issue_data and await process_issue(issue_data, triage_engine, notify=False):
+        if issue_data and await process_issue(issue_data, triage_engine, engine=engine, notify=False):
             processed += 1
             new_issues.append(issue_data)
     if processed:
@@ -472,12 +608,13 @@ async def poll_cycle(
     poller: GitHubPoller,
     triage_engine: TriageEngine,
     pr_discovery: PRDiscovery | None = None,
+    engine: ClaimabilityService | None = None,
 ) -> None:
     purged = purge_stale_issues()
     if purged:
         logger.info("Purged %d stale or viewed issue(s) from feed", purged)
 
-    cycle_new_issues = await process_webhooks(poller, triage_engine, pr_discovery=pr_discovery)
+    cycle_new_issues = await process_webhooks(poller, triage_engine, pr_discovery=pr_discovery, engine=engine)
 
     if pr_discovery:
         await pr_discovery.scan_priority_repos()
@@ -487,8 +624,6 @@ async def poll_cycle(
     priority_new = 0
 
     for issue_data in all_priority:
-        if is_issue_seen(issue_data["github_id"]):
-            continue
         if not issue_data.get("is_high_priority"):
             continue
         if not matches_language_preference(issue_data, get_preferences()):
@@ -497,12 +632,12 @@ async def poll_cycle(
         if not _passes_quality_gate(issue_data):
             mark_issue_seen(issue_data["github_id"])
             continue
-        if await process_issue(issue_data, triage_engine, notify=False):
+        if await process_issue(issue_data, triage_engine, engine=engine, notify=False):
             priority_new += 1
             cycle_new_issues.append(issue_data)
 
     # One cap for the whole cycle (webhooks + polling), not one per source.
-    _dispatch_issue_notifications(cycle_new_issues)
+    await _dispatch_issue_notifications(cycle_new_issues, engine)
 
     issues, total_count, search_note = await poller.fetch_issues()
     new_count = 0
@@ -513,9 +648,6 @@ async def poll_cycle(
     skipped_claimed = 0
 
     for issue_data in issues:
-        if is_issue_seen(issue_data["github_id"]):
-            skipped_seen += 1
-            continue
         if not matches_label_preference(issue_data, get_preferences()):
             mark_issue_seen(issue_data["github_id"])
             skipped_label += 1
@@ -528,7 +660,7 @@ async def poll_cycle(
             mark_issue_seen(issue_data["github_id"])
             skipped_quality += 1
             continue
-        if await process_issue(issue_data, triage_engine, notify=False):
+        if await process_issue(issue_data, triage_engine, engine=engine, notify=False):
             new_count += 1
         else:
             skipped_claimed += 1
@@ -750,6 +882,8 @@ async def run() -> None:
     triage_engine = TriageEngine()
     pr_discovery = PRDiscovery()
     pr_reviewer = PRReviewer()
+    claimability_engine = get_engine()
+    claimability_engine.budget.refresh()
 
     # Register webhooks for all tracked repos (idempotent — skips if already present).
     await _ensure_repo_webhooks()
@@ -766,12 +900,16 @@ async def run() -> None:
     pr_review_task = asyncio.create_task(pr_review_worker(pr_reviewer))
 
     try:
+        retried = await claimability_engine.retry_uncertain(limit=10)
+        if retried:
+            logger.info("Replayed %d uncertain verification(s) after restart", retried)
         while True:
             try:
                 await poll_cycle(
                     poller,
                     triage_engine,
                     pr_discovery=pr_discovery,
+                    engine=claimability_engine,
                 )
             except Exception:
                 logger.exception("Poll cycle failed")
@@ -787,6 +925,7 @@ async def run() -> None:
         triage_task.cancel()
         pr_review_task.cancel()
         await poller.close()
+        await claimability_engine.close()
         await pr_discovery.close()
         await pr_reviewer.close()
         release_daemon_lock()

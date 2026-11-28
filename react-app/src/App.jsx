@@ -8,7 +8,7 @@ import Toast from "./components/Toast";
 import BountyPopup from "./components/BountyPopup";
 import { useSSE } from "./useSSE";
 import { usePaginatedIssues, PAGE_SIZE } from "./usePaginatedIssues";
-import { fetchIssues, fetchStats, fetchStatsHistory, triggerPoll, setBookmark, dismissIssue, fetchTopPicks, fetchResume, fetchPRs } from "./api";
+import { fetchIssue, fetchIssues, fetchStats, fetchStatsHistory, triggerPoll, setBookmark, dismissIssue, fetchTopPicks, fetchResume, fetchPRs } from "./api";
 
 const DIFFICULTY_OPTIONS = [
   { value: "", label: "All difficulties" },
@@ -466,8 +466,13 @@ export default function App() {
     }
   }, [showToast]);
 
-  const handleTriageClick = useCallback((issue) => {
+  const handleTriageClick = useCallback(async (issue) => {
     setPanelIssue(issue);
+    try {
+      setPanelIssue(await fetchIssue(issue.id));
+    } catch {
+      // Keep the list row if the detail call fails; the panel shows a warning.
+    }
   }, []);
 
   const [lastDismissed, setLastDismissed] = useState(null);

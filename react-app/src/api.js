@@ -63,6 +63,10 @@ export function fetchIssue(id) {
   return get(`/api/issues/${id}`);
 }
 
+export function verifyEligibility(id, force = false) {
+  return post(`/api/issues/${id}/verify`, { force });
+}
+
 export function reTriage(id) {
   return post(`/api/issues/${id}/triage`);
 }

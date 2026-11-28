@@ -114,7 +114,6 @@ def build_search_query(
     parts = [
         "is:issue",
         "is:open",
-        "-linked:pr",
         format_created_filter(cutoff),
     ]
     if settings.max_issue_comments == 0:
@@ -140,7 +139,6 @@ def build_priority_query(full_name: str, cutoff: datetime | None = None, *, incl
     parts = [
         "is:issue",
         "is:open",
-        "-linked:pr",
         f"repo:{full_name}",
     ]
     if include_created:
@@ -155,7 +153,6 @@ def build_org_query(org: str, cutoff: datetime | None = None) -> str:
     parts = [
         "is:issue",
         "is:open",
-        "-linked:pr",
         format_created_filter(cutoff),
         f"org:{org}",
     ]
