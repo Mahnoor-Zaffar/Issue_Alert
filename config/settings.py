@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     search_max_pages: int = 3
     search_lookback_minutes: int = 7200
     max_notifications_per_cycle: int = 5
+    auto_triage_per_cycle: int = 0
+    webhook_base_url: str = ""
 
 
 settings = Settings()

@@ -5,6 +5,7 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -24,6 +25,7 @@ from db.store import (
     count_auto_reviews_today,
     delete_pull,
     dequeue_triage,
+    enqueue_triage,
     fetch_pending_webhooks,
     get_errored_issues_for_retry,
     get_fresh_pulls_for_auto_review,
@@ -34,6 +36,7 @@ from db.store import (
     get_priority_repos,
     get_prs_pending_checks,
     get_pulls_needing_review,
+    get_triage_candidates,
     increment_retry_count,
     init_db,
     insert_issue,
@@ -78,9 +81,27 @@ _AUTO_REVIEW_DAILY_CAP = 20
 _LONG_WINDOW_REPOS = ()
 
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _webhook_url() -> str | None:
+    """Return a publicly reachable webhook URL, or None when not configured."""
+    base = settings.webhook_base_url.strip().rstrip("/")
+    if not base:
+        return None
+    parsed = urlparse(base)
+    if parsed.scheme != "https" or parsed.hostname in _LOOPBACK_HOSTS:
+        return None
+    return f"{base}/api/webhooks/github"
+
+
 async def _ensure_repo_webhooks() -> None:
     """Register GitHub webhooks for tracked repos (org-level targets skipped)."""
-    webhook_url = f"https://{settings.api_host}:{settings.api_port}/api/webhooks/github"
+    webhook_url = _webhook_url()
+    if not webhook_url:
+        logger.info("Webhook registration disabled: set WEBHOOK_BASE_URL to a public HTTPS URL to enable it")
+        return
+
     events = ["issues", "issue_comment", "pull_request"]
     headers = {
         "Authorization": f"Bearer {settings.github_token}",
@@ -99,6 +120,14 @@ async def _ensure_repo_webhooks() -> None:
         for full_name in tracked:
             try:
                 hooks = await client.get(f"/repos/{full_name}/hooks")
+                if hooks.status_code in (403, 404):
+                    logger.warning(
+                        "Cannot manage GitHub webhooks (HTTP %d for %s) — token needs webhook write access "
+                        "(admin:repo_hook or fine-grained Webhooks: write); skipping registration",
+                        hooks.status_code,
+                        full_name,
+                    )
+                    break
                 if hooks.status_code != 200:
                     continue
                 existing_urls = {h["config"]["url"] for h in hooks.json() if h["config"].get("url")}
@@ -404,6 +433,19 @@ async def process_triage_queue(triage_engine: TriageEngine) -> int:
         return sum(1 for r in results if r)
 
 
+def _auto_queue_triage() -> int:
+    """Optionally enqueue a capped number of pending issues each cycle."""
+    limit = settings.auto_triage_per_cycle
+    if limit <= 0:
+        return 0
+    ids = get_triage_candidates(limit)
+    for issue_id in ids:
+        enqueue_triage(issue_id)
+    if ids:
+        logger.info("Auto-queued %d issue(s) for triage", len(ids))
+    return len(ids)
+
+
 async def triage_queue_worker(triage_engine: TriageEngine) -> None:
     """Continuously drain the triage queue so clicks are processed immediately."""
     while True:
@@ -519,6 +561,7 @@ async def poll_cycle(
         f"total on GitHub: {total_count}" if total_count else "search skipped",
     )
 
+    _auto_queue_triage()
     record_daily_stats()
     await retry_errored_issues()
     await check_pr_checks()

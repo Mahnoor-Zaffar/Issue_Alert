@@ -572,6 +572,20 @@ def get_pending_triage_requests() -> list[int]:
         return [r["issue_id"] for r in rows]
 
 
+def get_triage_candidates(limit: int) -> list[int]:
+    """Highest-value pending issues that are not already queued for triage."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT i.id FROM issues i "
+            "WHERE i.status = 'pending' "
+            "AND NOT EXISTS (SELECT 1 FROM triage_requests t WHERE t.issue_id = i.id) "
+            "ORDER BY COALESCE(i.is_priority, 0) DESC, i.score DESC, i.created_at DESC "
+            "LIMIT ?",
+            (max(0, limit),),
+        ).fetchall()
+        return [r["id"] for r in rows]
+
+
 def dequeue_triage(issue_id: int) -> None:
     with get_connection() as conn:
         conn.execute("DELETE FROM triage_requests WHERE issue_id = ?", (issue_id,))
