@@ -9,7 +9,8 @@ A production-grade, local-first observability platform for discovering, enrichin
 ## Table of Contents
 
 - [Overview](#overview)
-- [Architecture](#architecture)
+- [Service topology](#service-topology)
+- [Claimability engine](#claimability-engine)
 - [Features](#features)
 - [Tech Stack](#tech-stack)
 - [Prerequisites](#prerequisites)
@@ -24,6 +25,8 @@ A production-grade, local-first observability platform for discovering, enrichin
 ---
 
 ## Overview
+
+### Service topology
 
 The platform is architected as **two cooperating services** that communicate through a shared SQLite datastore running in WAL mode:
 
@@ -47,13 +50,13 @@ The platform is architected as **two cooperating services** that communicate thr
 
 ### Ingestion Pipeline
 
-Each issue passes through a deterministic, stateless pipeline:
+Each issue passes through a deterministic pipeline with one persisted claimability decision:
 
 1. **Discovery** — Enumerates open issues from tracked repositories/organizations plus a curated search query (labels, min stars, language), bounded by a configurable discovery window.
-2. **Verification** — Filters out issues with active assignees, existing commentary, or linked pull requests to surface unclaimed work.
+2. **Claimability** — One verified decision per issue covers state, comments, linked pull requests, labels, targets and freshness. Failures, incomplete data and stale results are `uncertain`, never `eligible`.
 3. **Context Extraction** — Retrieves the relevant file tree and source files to ground analysis in the actual codebase.
 4. **Evaluation** — An LLM synthesizes a triage report: architecture context, problem breakdown, and a concrete action plan with file-level references.
-5. **Notification** — Desktop notifications dispatched for priority findings.
+5. **Notification** — Desktop notifications dispatched for priority findings with a fresh eligible decision, after cutover.
 6. **Delivery** — Results stream to the dashboard in real time over SSE.
 
 ### PR Review Pipeline
@@ -70,11 +73,36 @@ Open pull requests are scanned separately and can be reviewed by the LLM:
 - **Archived / read-only repositories are skipped** at every ingress point (scan, poll, webhook) and rejected in the reviewer before any LLM call or rate-limit spend.
 - **Daily auto-review cap** (default 20/day, 5/cycle) prevents runaway background spend; manual queueing is never limited.
 
+## Claimability engine
+
+Polling, webhooks, panel reads, notification dispatch and claim comment preparation all call one decision service. A single GraphQL query fetches issue state, comments, timeline events and linked pull requests. REST fills gaps and handles errors, but GraphQL wins disagreements. Each decision is stored with a fingerprint of the GitHub state, reason codes, a verification time and an expiry.
+
+```mermaid
+flowchart TD
+    A["Poll, webhook, panel read or Verify now"] --> B["Claimability service"]
+    B --> C["GraphQL snapshot"]
+    B -.->|gaps or errors| D["REST fallback"]
+    C --> E["Policy and freshness checks"]
+    D -.->|fills missing fields| E
+    E --> F{"Eligible, fresh and quota available?"}
+    F -->|yes| G["Store eligible result and fingerprint"]
+    F -->|no| H["Store rejected or uncertain with reason codes"]
+    G --> I["Detail panel"]
+    H --> I
+    G --> J{"Cutover enabled?"}
+    J -->|no| K["Shadow mode: log mismatch, suppress alerts"]
+    J -->|yes| L["Force fresh check, dedupe by fingerprint and channel"]
+    L --> M["Pending, sent or failed event"]
+```
+
+A stable fingerprint reuses a fresh cached result on the next poll. A changed fingerprint or an explicit Verify now request forces a new check, with refresh limited to one forced check per issue per 60 seconds. Alerts are deduplicated by issue, fingerprint and channel, so a return to an older fingerprint can notify again. The engine is authoritative in both modes: with cutover off the legacy check still runs for comparison, mismatches are logged, and alerts stay suppressed. The language model is not involved in eligibility, and no path writes to a third party repository.
+
 ---
 
 ## Features
 
 **Triage & Discovery**
+- **Authoritative claimability** — One verified decision for state, comments, linked pull requests, labels, targets and freshness, with failures and stale results treated as uncertain.
 - **Multi-level priority tracking** — Watch individual repositories or entire organizations; issues surface in a dedicated priority section.
 - **Priority scoring** — Issues are ranked by tracked repos/orgs with scoring baked into runtime ordering.
 - **Configurable discovery** — Language, label, difficulty, and minimum-stars constraints adjustable at runtime without restarts.
@@ -106,7 +134,7 @@ Open pull requests are scanned separately and can be reviewed by the LLM:
 |-------|------------|
 | Backend | Python 3.11+, FastAPI, uvicorn |
 | Persistence | SQLite (WAL mode) |
-| GitHub | Search API, Pulls API, Contents API, webhooks |
+| GitHub | GraphQL API, Search API, Pulls API, Contents API, webhooks |
 | AI | OpenAI / OpenRouter (`gpt-4o-mini` default) |
 | Frontend | React 19, Vite 8, Tailwind CSS 4 |
 | Real-time | Server-Sent Events |
@@ -192,7 +220,7 @@ Environment-driven configuration via `.env` (see `.env.example`):
 | `MIN_REPO_STARS` | No | `1000` | Star threshold for candidate repos |
 | `DATABASE_PATH` | No | `./data/triage.db` | SQLite location |
 | `API_HOST` / `API_PORT` | No | `127.0.0.1` / `8090` | Bind address. The dashboard binds only to loopback; a reverse proxy is out of scope. |
-| `CLAIMABILITY_ENGINE_ENABLED` | No | `false` | Shadow mode until verified; `true` makes the engine authoritative. |
+| `CLAIMABILITY_ENGINE_ENABLED` | No | `false` | Cutover switch. The engine decides eligibility in both modes. With `false`, the legacy check runs only for comparison, mismatches are logged, and alerts stay suppressed. Set `true` to enable alert dispatch. |
 | `CLAIMABILITY_FRESHNESS_MINUTES` | No | `15` | Result lifetime used by dispatch, claim comments and the UI. |
 | `CLAIMABILITY_VERIFY_BUDGET_PERCENT` | No | `30` | Share of each GitHub quota pool kept for verification. |
 | `CLAIMABILITY_MAX_CONCURRENCY` | No | `4` | Parallel live checks, from 1 to 16. |
@@ -220,6 +248,10 @@ Issue_Alert/
 ├── api/
 │   ├── main.py                # App factory, mounting, lifespan
 │   └── routes.py              # REST + SSE endpoints
+├── claimability/
+│   ├── service.py             # Verification orchestration, cache and dispatch gating
+│   ├── policy.py              # Deterministic eligibility rules and reason codes
+│   └── snapshot.py            # GraphQL snapshot with REST fallback
 ├── db/
 │   └── store.py               # Schema, migrations, data-access layer
 ├── config/
@@ -248,7 +280,8 @@ Issue_Alert/
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/api/issues` | GET | List issues; filter by language, status, label, difficulty, bookmark, priority, bounty |
-| `/api/issues/{id}` | GET | Single issue incl. triage report |
+| `/api/issues/{id}` | GET | Single issue incl. triage report and claimability panel |
+| `/api/issues/{id}/verify` | POST | Force a fresh claimability check, at most once per 60 seconds |
 | `/api/issues/{id}/bookmark` | POST | Toggle bookmark |
 | `/api/issues/{id}/dismiss` | POST | Dismiss / restore |
 | `/api/issues/{id}/view` | POST | Mark viewed (removes from feed) |
@@ -273,7 +306,7 @@ Issue_Alert/
 | `/api/stats/history` | GET | Per-day stats history |
 | `/api/stats/personal` | GET | Personal contribution summary |
 | `/api/stats/resume` | GET | Resume-style activity summary |
-| `/api/health` | GET | Health + poll statistics |
+| `/api/health` | GET | Health, poll statistics and claimability budget state |
 | `/api/events` | GET | SSE stream |
 | `/api/webhooks/github` | POST | GitHub webhook receiver (issue + pull_request) |
 
@@ -341,7 +374,8 @@ cd react-app && npm run build
 | `address already in use :8090` | Stale API process | `./stop.sh` then restart |
 | `0 fetched, 0 new` | Overly restrictive discovery query | Lower min stars / broaden labels |
 | Triage status `error` | Invalid or expired LLM key | Verify `LLM_API_KEY` |
-| Missing desktop notifications | Backend notification bridge unavailable | Non-fatal; issues still process |
+| Claimability shows `uncertain` | Verification failed, data incomplete, result stale or reserve exhausted | Check the reason codes, quota indicator and `GITHUB_TOKEN`, then use Verify now |
+| Missing desktop notifications | Backend notification bridge unavailable or cutover off | Non-fatal. Issues still process; claimability alerts need `CLAIMABILITY_ENGINE_ENABLED=true` |
 | Blank dashboard | Frontend not built | `cd react-app && npm run build` |
 | PR shows "No review generated" | Review still queued or auto-cap reached | Wait for the poll cycle; manual queueing always works |
 
