@@ -330,6 +330,31 @@ async def test_unforced_recheck_when_fingerprint_changes(engine_db):
     await engine.close()
 
 
+async def test_stable_rejected_poll_reuses_cached_result(engine_db):
+    """covers: AC-8. A stable rejected state does not trigger a new GitHub check."""
+    poll_issue = make_issue()
+    poll_issue.update(
+        {
+            "state": "open",
+            "updated_at": "2026-11-29T00:00:00.000000Z",
+            "comments": 0,
+            "assignee": {"node_id": "U1", "id": 1},
+            "assignees": [{"node_id": "U1", "id": 1}],
+        }
+    )
+    client = FakeClient(make_snapshot(issue={"assignee_ids": ["U1"]}))
+    engine = make_service(client)
+
+    first = await engine.verify(101, issue=poll_issue, source="poll")
+    second = await engine.verify(101, issue=poll_issue, source="poll")
+
+    assert first["status"] == "rejected"
+    assert second["status"] == "rejected"
+    assert second["source"] == "cache"
+    assert client.calls == 1
+    await engine.close()
+
+
 async def test_forced_refresh_appends_event_and_preserves_history(engine_db):
     """covers: AC-8. An explicit refresh after the throttle window writes a new event."""
     client = FakeClient()

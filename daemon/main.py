@@ -280,9 +280,7 @@ async def process_issue(
             result["status"],
             result["reason_codes"],
         )
-    authoritative_ok = (
-        result["status"] == "eligible" and not result["stale"] if settings.claimability_engine_enabled else legacy_ok
-    )
+    authoritative_ok = result["status"] == "eligible" and not result["stale"]
     if not authoritative_ok:
         mark_issue_seen(github_id)
         logger.info("Skipping issue %s — claimability result %s", github_id, result["status"])

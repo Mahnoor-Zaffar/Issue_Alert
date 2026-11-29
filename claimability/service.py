@@ -134,6 +134,45 @@ def _evidence_summary(evidence: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _assignee_ids(issue: dict[str, Any]) -> set[str] | None:
+    if "assignee" not in issue and "assignees" not in issue:
+        return None
+    raw = []
+    if issue.get("assignee"):
+        raw.append(issue["assignee"])
+    raw.extend(issue.get("assignees") or [])
+    ids: set[str] = set()
+    for item in raw:
+        value = item.get("node_id") or item.get("id") if isinstance(item, dict) else item
+        if value is not None:
+            ids.add(str(value))
+    return ids
+
+
+def _poll_state_matches(stored: dict[str, Any], issue: dict[str, Any] | None) -> bool:
+    """A poll payload can prove a rejected result still matches GitHub state."""
+    if not issue:
+        return False
+    evidence = stored.get("evidence") or {}
+    stored_issue = evidence.get("issue") or {}
+    accepted = True
+    if issue.get("updated_at") is not None:
+        accepted = accepted and str(issue["updated_at"]) == str(stored.get("github_updated_at") or "")
+    if issue.get("state") is not None:
+        accepted = accepted and str(issue["state"]).lower() == str(stored_issue.get("state") or "").lower()
+    if issue.get("comments") is not None:
+        accepted = accepted and int(issue["comments"] or 0) == len(evidence.get("comments") or [])
+    if "labels" in issue:
+        accepted = accepted and policy.canonical_labels(issue.get("labels") or []) == list(
+            stored_issue.get("labels") or []
+        )
+    incoming_assignees = _assignee_ids(issue)
+    if incoming_assignees is not None:
+        stored_assignees = {str(value) for value in stored_issue.get("assignee_ids") or []}
+        accepted = accepted and incoming_assignees == stored_assignees
+    return accepted
+
+
 def _decorate(row: dict[str, Any] | None, *, now: Any = None) -> dict[str, Any]:
     freshness = policy.freshness_of(row, now=now)
     result = {
@@ -232,8 +271,10 @@ class ClaimabilityService:
                     return cached
             if not force and stored and not policy.freshness_of(stored)["stale"]:
                 cached = _decorate(stored)
-                cached["source"] = "cache"
-                return cached
+                may_reuse = cached["status"] != "rejected" or _poll_state_matches(stored, issue)
+                if may_reuse:
+                    cached["source"] = "cache"
+                    return cached
 
             attempts = 0
             error_class: str | None = None
