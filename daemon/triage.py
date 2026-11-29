@@ -155,11 +155,11 @@ If evidence is insufficient, say so explicitly.
 
 
 SECTION_PATTERN = re.compile(
-    r"##\s*(?:Understanding|🧩 What This Part of the Code Does)\s*\n(.*?)(?=##\s*|$)"
-    r"##\s*(?:Core problem|🐛 What's Wrong and What Needs to Change)\s*\n(.*?)(?=##\s*|$)"
-    r"##\s*(?:Suggested approach|📁 Files You'll Need to Edit|📝 Step-by-Step Plan)\s*\n(.*?)(?=##\s*|$)"
-    r"(?:##\s*(?:Clarifications|💬|💡 One-Line Fix)\s*\n(.*?))?$",
-    re.DOTALL | re.IGNORECASE,
+    r"^[ \t]*(?:##[ \t]*)?(?:Understanding(?: of the problem)?|🧩 What This Part of the Code Does)[ \t]*\n(.*?)"
+    r"^[ \t]*(?:##[ \t]*)?(?:Core problem|🐛 What's Wrong and What Needs to Change)[ \t]*\n(.*?)"
+    r"^[ \t]*(?:##[ \t]*)?(?:Suggested approach|📁 Files You'll Need to Edit|📝 Step-by-Step Plan)[ \t]*\n(.*?)"
+    r"(?:^[ \t]*(?:##[ \t]*)?(?:Clarifications|💬[^\n]*|💡 One-Line Fix)[ \t]*\n(.*?))?\Z",
+    re.DOTALL | re.IGNORECASE | re.MULTILINE,
 )
 
 VARIANT_RE = re.compile(
@@ -258,8 +258,8 @@ class TriageEngine:
                 "architecture_context": match.group(1).strip(),
                 "issue_breakdown": match.group(2).strip(),
                 "action_plan": match.group(3).strip(),
-                "claim_comment": match.group(4).strip() if match.group(4) else "",
-                "claim_variants": self._parse_variants(match.group(4) or ""),
+                "claim_comment": raw.strip(),
+                "claim_variants": self._parse_variants(raw),
                 "raw_response": raw,
             }
 

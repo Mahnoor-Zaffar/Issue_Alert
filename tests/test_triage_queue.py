@@ -1,6 +1,9 @@
+import logging
+
 import pytest
 
 from config.settings import settings
+from daemon.triage import TriageEngine
 from db import store
 
 
@@ -41,3 +44,50 @@ def test_triage_candidates_respect_limit(db):
     _issue(2, 20.0)
     _issue(3, 10.0)
     assert store.get_triage_candidates(2) == [1, 2]
+
+
+PLAIN_REPORT = """Hey! Thanks for reporting this.
+
+Understanding of the problem
+What happens.
+
+Core problem
+Root cause.
+
+Suggested approach
+Fix direction.
+"""
+
+MARKDOWN_REPORT = """## Understanding
+What happens.
+
+## Core problem
+Root cause.
+
+## Suggested approach
+Fix direction.
+"""
+
+
+def _parse(raw: str) -> dict[str, object]:
+    return TriageEngine.__new__(TriageEngine)._parse_response(raw)
+
+
+def test_parse_response_accepts_plain_headings(caplog):
+    with caplog.at_level(logging.WARNING):
+        parsed = _parse(PLAIN_REPORT)
+
+    assert "Could not parse" not in caplog.text
+    assert parsed["architecture_context"] == "What happens."
+    assert parsed["issue_breakdown"] == "Root cause."
+    assert parsed["action_plan"] == "Fix direction."
+    assert parsed["claim_comment"] == PLAIN_REPORT.strip()
+    assert parsed["claim_variants"] == [PLAIN_REPORT.strip()]
+
+
+def test_parse_response_still_accepts_markdown_headings():
+    parsed = _parse(MARKDOWN_REPORT)
+
+    assert parsed["architecture_context"] == "What happens."
+    assert parsed["issue_breakdown"] == "Root cause."
+    assert parsed["action_plan"] == "Fix direction."
