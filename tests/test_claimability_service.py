@@ -1,4 +1,7 @@
 import asyncio
+import json
+import logging
+from pathlib import Path
 
 import pytest
 
@@ -6,7 +9,7 @@ from claimability import service as service_module
 from claimability.service import ClaimabilityService, VerificationBudget
 from claimability.snapshot import SnapshotError
 from config.settings import settings
-from db.store import get_eligibility, get_eligibility_history, init_db, insert_issue
+from db.store import get_connection, get_eligibility, get_eligibility_history, init_db, insert_issue
 from tests.claimability_helpers import make_issue, make_snapshot
 
 
@@ -253,4 +256,154 @@ async def test_budget_limits_parallel_verifications(engine_db):
     await asyncio.gather(*(engine.verify(github_id, force=True, source="poll") for github_id in (101, 102, 103, 104)))
 
     assert client.max_active == 2
+    await engine.close()
+
+
+async def test_claim_comment_forces_fresh_check_and_hides_incomplete_result(engine_db):
+    """covers: AC-3 and AC-4. Claim preparation never reuses a partial snapshot."""
+    client = FakeClient(make_snapshot(pagination={"complete": False, "truncated": ["comments"]}))
+    engine = make_service(client)
+
+    comment = await engine.claim_comment(101)
+
+    assert comment is None
+    assert client.calls == 1
+    await engine.close()
+
+
+async def test_shadow_dispatch_blocks_alerts(engine_db, monkeypatch):
+    """covers: AC-2. Shadow mode writes no alerts and makes no eligibility decision."""
+    monkeypatch.setattr(settings, "claimability_engine_enabled", False)
+    client = FakeClient()
+    engine = make_service(client)
+
+    async def sender(issue):
+        raise AssertionError("shadow mode must not send")
+
+    outcome = await engine.dispatch(101, channels=("macos",), senders={"macos": sender})
+
+    assert outcome == {"sent": [], "skipped": "engine_disabled", "reason": "shadow mode blocks alerts"}
+    assert client.calls == 0
+    await engine.close()
+
+
+async def test_failed_verification_never_dispatches(engine_db, monkeypatch):
+    """covers: AC-4 and AC-16. A GitHub failure cannot become a notification."""
+
+    async def no_sleep(_delay):
+        return None
+
+    monkeypatch.setattr(service_module.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(settings, "claimability_engine_enabled", True)
+    client = FakeClient(error=SnapshotError("network", "connection reset"))
+    engine = make_service(client)
+    sent: list[str] = []
+
+    async def sender(issue):
+        sent.append(issue["title"])
+
+    outcome = await engine.dispatch(101, channels=("macos",), senders={"macos": sender})
+    events = get_eligibility_history(101)
+
+    assert outcome["sent"] == []
+    assert outcome["skipped"] == "not_eligible"
+    assert outcome["reason_codes"] == ["VERIFICATION_FAILED"]
+    assert sent == []
+    assert not any(event["event_type"].startswith("notification_") for event in events)
+    await engine.close()
+
+
+async def test_unforced_recheck_when_fingerprint_changes(engine_db):
+    """covers: AC-8. A rejected issue is reconsidered when GitHub state changes."""
+    client = FakeClient(make_snapshot(issue={"assignee_ids": ["U1"]}))
+    engine = make_service(client)
+
+    first = await engine.verify(101, source="poll")
+    assert first["status"] == "rejected"
+
+    client.snapshot = make_snapshot()
+    second = await engine.verify(101, source="poll")
+
+    assert client.calls == 2
+    assert second["status"] == "eligible"
+    assert second["reason_codes"] == []
+    await engine.close()
+
+
+async def test_forced_refresh_appends_event_and_preserves_history(engine_db):
+    """covers: AC-8. An explicit refresh after the throttle window writes a new event."""
+    client = FakeClient()
+    engine = make_service(client)
+
+    await engine.verify(101, force=True, source="api")
+    first_events = get_eligibility_history(101)
+    assert len(first_events) == 1
+
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE eligibility_events SET created_at = ? WHERE github_id = 101",
+            ("2026-01-01 00:00:00",),
+        )
+
+    await engine.verify(101, force=True, source="api")
+    events = get_eligibility_history(101)
+
+    assert client.calls == 2
+    assert len(events) == 2
+    assert {event["id"] for event in first_events} <= {event["id"] for event in events}
+    assert sum(1 for event in events if event["event_type"] == "decision") == 2
+    await engine.close()
+
+
+async def test_reserve_applies_to_every_quota_pool(engine_db, monkeypatch):
+    """covers: AC-13. One exhausted pool stops verification before any GitHub call."""
+    monkeypatch.setattr(
+        service_module,
+        "read_rate_limit",
+        lambda: {
+            "pools": {
+                "core": {"limit": 5000, "remaining": 4000, "reset_epoch": None},
+                "graphql": {"limit": 5000, "remaining": 1500, "reset_epoch": None},
+            }
+        },
+    )
+    client = FakeClient()
+    engine = ClaimabilityService(client=client, budget=VerificationBudget())
+
+    result = await engine.verify(101, force=True, source="test")
+
+    assert result["status"] == "uncertain"
+    assert result["reason_codes"] == ["RATE_LIMIT_EXHAUSTED"]
+    assert client.calls == 0
+    await engine.close()
+
+
+async def test_decision_log_has_required_fields_and_no_bodies(engine_db):
+    """covers: AC-14. Decision summaries are structured and contain no raw bodies."""
+    engine = make_service()
+    issue = make_issue()
+    issue["body"] = "SECRET_ISSUE_BODY"
+
+    await engine.verify(101, force=True, issue=issue, source="test")
+
+    handler = next(item for item in engine._log.handlers if isinstance(item, logging.FileHandler))
+    text = Path(handler.baseFilename).read_text(encoding="utf-8")
+    entry = json.loads(text.strip().splitlines()[-1])
+    required = {
+        "event",
+        "github_id",
+        "status",
+        "reason_codes",
+        "state_fingerprint",
+        "duration_ms",
+        "remaining_quota",
+        "error_class",
+        "attempts",
+        "source",
+    }
+
+    assert required <= set(entry)
+    assert entry["event"] == "claimability_decision"
+    assert entry["status"] == "eligible"
+    assert "SECRET_ISSUE_BODY" not in text
     await engine.close()

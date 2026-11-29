@@ -33,3 +33,16 @@ def test_environment_overrides_claimability_defaults(monkeypatch):
 def test_invalid_claimability_settings_fail_closed(field, value):
     with pytest.raises(ValidationError):
         Settings(**base_values(), **{field: value})
+
+
+def test_claimability_defaults_keep_shadow_mode_and_spec_budgets():
+    """covers: AC-12 and AC-13. Defaults match the accepted spec."""
+    config = Settings(**base_values())
+
+    assert config.claimability_engine_enabled is False
+    assert config.claimability_freshness_minutes == 15
+    assert config.claimability_verify_budget_percent == 30
+    assert config.claimability_max_concurrency == 4
+    assert len(config.claimability_claim_patterns) == 8
+    assert config.api_host == "127.0.0.1"
+    assert config.api_port == 8090

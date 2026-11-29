@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 from claimability import policy
@@ -186,3 +187,66 @@ def test_returning_fingerprint_can_be_eligible_again():
         notification_channels=("macos",),
     )
     assert "ALREADY_ALERTED_SAME_STATE" in repeated["reason_codes"]
+
+
+def test_evidence_never_contains_raw_issue_or_comment_bodies():
+    """covers: AC-14 and the evidence schema. Evidence keeps hashes, not bodies."""
+    issue_body = "SECRET_ISSUE_BODY"
+    comment_body = "SECRET_COMMENT_BODY"
+    snapshot = make_snapshot(
+        comments=[
+            {
+                "id": "c1",
+                "author_login": "commenter",
+                "author_association": "NONE",
+                "body": comment_body,
+                "body_hash": policy.body_hash(comment_body),
+                "created_at": "2026-11-29T00:01:00Z",
+                "edited": False,
+            }
+        ]
+    )
+    snapshot["issue"]["body"] = issue_body
+
+    result = policy.evaluate_snapshot(snapshot, github_id=101)
+    payload = json.dumps(result["evidence"])
+
+    assert issue_body not in payload
+    assert comment_body not in payload
+    assert all("body" not in entry for entry in result["evidence"]["comments"])
+    assert result["evidence"]["comments"][0]["body_hash"] == policy.body_hash(comment_body)
+
+
+def test_reason_codes_follow_fixed_vocabulary_and_order():
+    """covers: AC-1. Multiple failures still emit one deterministic sequence."""
+    result = policy.evaluate_snapshot(
+        make_snapshot(
+            issue={
+                "state": "CLOSED",
+                "is_pull_request": True,
+                "assignee_ids": ["U1"],
+                "labels": [],
+            },
+            comments=[
+                {
+                    "id": "c1",
+                    "author_login": "commenter",
+                    "author_association": "NONE",
+                    "body": "A counted comment",
+                    "created_at": "2026-11-29T00:01:00Z",
+                    "edited": False,
+                }
+            ],
+            repository={"archived": True},
+        ),
+        github_id=101,
+    )
+
+    codes = result["reason_codes"]
+    assert set(codes) <= set(policy.REASON_CODES)
+    assert codes == [code for code in policy.REASON_CODES if code in codes]
+    assert "NOT_OPEN" in codes
+    assert "IS_PULL_REQUEST" in codes
+    assert "HAS_ASSIGNEE" in codes
+    assert "HAS_COMMENTS" in codes
+    assert "REPO_ARCHIVED" in codes
