@@ -179,7 +179,7 @@ chmod +x start.sh
 
 Open **http://localhost:8090**.
 
-> **Note:** `start.sh` resets the `viewed_at` state on each run. To restart processes without resetting state, stop and relaunch manually (see [Operations](#operations)).
+> **Note:** `start.sh` preserves `viewed_at` by default. Pass `--reset-viewed` only when you want previously seen issues to reappear.
 
 ### Development Mode
 
@@ -328,17 +328,18 @@ Reports are grounded in the extracted repository context; the system refuses to 
 
 ## Operations
 
-### Manual restart (preserves state)
+### Restart
 
-`start.sh` resets `viewed_at`; to restart without resetting state:
+`start.sh` stops any existing processes, clears stale bytecode, and restarts both services while preserving `viewed_at`:
 
 ```bash
-kill "$(cat .daemon.pid)" 2>/dev/null
-find . -type d -name __pycache__ -exec rm -rf {} +
-nohup .venv/bin/python -m daemon.main > data/daemon.out.log 2>&1 &
+./start.sh
+```
 
-nohup .venv/bin/uvicorn api.main:app --host 127.0.0.1 --port 8090 \
-  > data/api.out.log 2>&1 &
+To re-show previously seen issues, opt in explicitly:
+
+```bash
+./start.sh --reset-viewed
 ```
 
 ### Reset local data
