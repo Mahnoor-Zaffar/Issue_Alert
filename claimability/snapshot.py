@@ -65,7 +65,7 @@ query ClaimabilitySnapshot($owner: String!, $repo: String!, $number: Int!) {
       }
     }
   }
-  rateLimit { limit remaining resetAt resource }
+  rateLimit { limit remaining resetAt }
 }
 """
 
@@ -221,9 +221,9 @@ class GitHubSnapshotClient:
         if not data.get("repository") or not data["repository"].get("issue"):
             raise SnapshotError("incomplete_snapshot", "GraphQL repository or issue missing")
         rate = data.get("rateLimit") or {}
-        if rate.get("resource"):
+        if rate:
             quota = {
-                "resource": rate["resource"],
+                "resource": "graphql",
                 "limit": rate.get("limit"),
                 "remaining": rate.get("remaining"),
                 "reset_epoch": _reset_epoch(rate.get("resetAt")),

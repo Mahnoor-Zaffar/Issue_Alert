@@ -56,7 +56,6 @@ def graphql_response(*, archived=None, timeline=True, linked_prs=True):
                     "limit": 5000,
                     "remaining": 4000,
                     "resetAt": "2026-11-29T01:00:00Z",
-                    "resource": "graphql",
                 },
             }
         },
@@ -96,6 +95,22 @@ async def test_graphql_wins_over_rest_and_rest_validators_are_stored(monkeypatch
     assert snapshot["issue"]["source"] == "graphql"
     assert snapshot["repository"]["archived"] is False
     assert quota["cache_headers"]["etag"] == '"issue-7"'
+    await client.close()
+
+
+async def test_graphql_uses_supported_rate_limit_fields(monkeypatch):
+    rate_fields = snapshot_module.GRAPHQL_QUERY.split("rateLimit", 1)[1].split("}", 1)[0]
+    assert "resource" not in rate_fields
+
+    saved: list[tuple] = []
+    monkeypatch.setattr(snapshot_module, "save_rate_limit_pool", lambda *args: saved.append(args))
+    client = GitHubSnapshotClient(FakeAsyncClient(graphql_response(), rest_responses()))
+
+    snapshot, quota = await client.fetch(make_issue())
+
+    assert snapshot["issue"]["source"] == "graphql"
+    assert quota["pools"]["graphql"]["resource"] == "graphql"
+    assert saved[0][:3] == ("graphql", 5000, 4000)
     await client.close()
 
 
