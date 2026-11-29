@@ -41,11 +41,12 @@ export default function TriagePanel({ issue, onClose, showToast }) {
   const t = issue?.triage;
   const prUrl = t?.pr_url;
   const prStatus = t?.pr_status;
-  const claimVariants = t?.claim_variants?.length ? t.claim_variants : (t?.claim_comment ? [t.claim_comment] : []);
+  const triageComment = t?.claim_comment || "";
+  const claimVariants = t?.claim_variants?.length ? t.claim_variants : triageComment ? [triageComment] : [];
   const engineCommentOk = !eligibility || (eligibility.status === "eligible" && !eligibility.stale);
-  const claimComment = !engineCommentOk
-    ? ""
-    : eligibility?.prepared_claim_comment || claimVariants[variantIx] || t?.claim_comment || "";
+  const engineComment = engineCommentOk ? eligibility?.prepared_claim_comment || "" : "";
+  const safeVariantIx = claimVariants.length ? variantIx % claimVariants.length : 0;
+  const claimComment = claimVariants[safeVariantIx] || triageComment || engineComment;
   const hasMultiple = claimVariants.length > 1;
 
   const cycleVariant = useCallback(() => {
@@ -223,20 +224,16 @@ export default function TriagePanel({ issue, onClose, showToast }) {
 
           {t && (
           <>
-          <Section title="🧩 What This Part Does">
-            {renderMD(t.architecture_context)}
-          </Section>
-
-          <Section title="🐛 What's Wrong">
+          <Section title="What is wrong">
             {renderMD(t.issue_breakdown)}
           </Section>
 
-          <Section title="📝 Plan to Fix It">
+          <Section title="Plan to fix">
             {renderMD(t.action_plan)}
           </Section>
 
           {claimComment && (
-            <Section title="💬 Comment to Get Assigned">
+            <Section title="Comment to get assigned">
               <div className="bg-success/5 border border-success/20 rounded-md p-3">
                 <p className="text-[13px] text-ink-muted leading-relaxed mb-2">{claimComment}</p>
                 <div className="flex gap-2 flex-wrap">

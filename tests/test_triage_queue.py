@@ -1,9 +1,10 @@
+import json
 import logging
 
 import pytest
 
 from config.settings import settings
-from daemon.triage import TriageEngine
+from daemon.triage import SYSTEM_PROMPT, TriageEngine
 from db import store
 
 
@@ -46,48 +47,88 @@ def test_triage_candidates_respect_limit(db):
     assert store.get_triage_candidates(2) == [1, 2]
 
 
-PLAIN_REPORT = """Hey! Thanks for reporting this.
+SUMMARY_PLAIN_REPORT = (
+    "What is wrong\n"
+    "The loader is expected to keep the first successful result. Instead it overwrites it with an empty result "
+    "after a failed refresh. The cache key is reused for both states, so the failure replaces the good value.\n"
+    "\n"
+    "Plan to fix\n"
+    "Keep the successful result until a refresh returns a valid value. Add a separate cache entry for refresh "
+    "failures. Cover the failure path in the existing loader test.\n"
+    "\n"
+    "Assignment comment\n"
+    "I can take this. The fix looks like a small change to the cache write path plus a regression test for a "
+    "failed refresh. If no one is currently working on this, I'd be happy to take a look and put together a fix.\n"
+)
 
-Understanding of the problem
-What happens.
-
-Core problem
-Root cause.
-
-Suggested approach
-Fix direction.
-"""
-
-MARKDOWN_REPORT = """## Understanding
-What happens.
-
-## Core problem
-Root cause.
-
-## Suggested approach
-Fix direction.
-"""
+SUMMARY_MARKDOWN_REPORT = (
+    "## What is wrong\n"
+    "The loader is expected to keep the first successful result. Instead it overwrites it with an empty result "
+    "after a failed refresh.\n"
+    "\n"
+    "Plan to fix\n"
+    "Keep the successful result until a refresh returns a valid value. Cover the failure path in the existing "
+    "loader test.\n"
+    "\n"
+    "## Assignment comment\n"
+    "I can take this. If no one is currently working on this, I'd be happy to take a look and put together a fix.\n"
+)
 
 
 def _parse(raw: str) -> dict[str, object]:
     return TriageEngine.__new__(TriageEngine)._parse_response(raw)
 
 
-def test_parse_response_accepts_plain_headings(caplog):
+def test_prompt_requests_summary_sections():
+    for heading in ("What is wrong", "Plan to fix", "Assignment comment"):
+        assert heading in SYSTEM_PROMPT
+
+
+def test_parse_response_accepts_plain_summary_headings(caplog):
     with caplog.at_level(logging.WARNING):
-        parsed = _parse(PLAIN_REPORT)
+        parsed = _parse(SUMMARY_PLAIN_REPORT)
 
     assert "Could not parse" not in caplog.text
-    assert parsed["architecture_context"] == "What happens."
-    assert parsed["issue_breakdown"] == "Root cause."
-    assert parsed["action_plan"] == "Fix direction."
-    assert parsed["claim_comment"] == PLAIN_REPORT.strip()
-    assert parsed["claim_variants"] == [PLAIN_REPORT.strip()]
+    assert parsed["architecture_context"] == ""
+    assert parsed["issue_breakdown"] == (
+        "The loader is expected to keep the first successful result. Instead it overwrites it with an empty result "
+        "after a failed refresh. The cache key is reused for both states, so the failure replaces the good value."
+    )
+    assert parsed["action_plan"] == (
+        "Keep the successful result until a refresh returns a valid value. Add a separate cache entry for refresh "
+        "failures. Cover the failure path in the existing loader test."
+    )
+    assert parsed["claim_comment"] == (
+        "I can take this. The fix looks like a small change to the cache write path plus a regression test for a "
+        "failed refresh. If no one is currently working on this, I'd be happy to take a look and put together a fix."
+    )
+    assert parsed["claim_variants"] == [parsed["claim_comment"]]
 
 
-def test_parse_response_still_accepts_markdown_headings():
-    parsed = _parse(MARKDOWN_REPORT)
+def test_parse_response_accepts_markdown_summary_headings():
+    parsed = _parse(SUMMARY_MARKDOWN_REPORT)
 
-    assert parsed["architecture_context"] == "What happens."
-    assert parsed["issue_breakdown"] == "Root cause."
-    assert parsed["action_plan"] == "Fix direction."
+    assert parsed["architecture_context"] == ""
+    assert parsed["issue_breakdown"] == (
+        "The loader is expected to keep the first successful result. Instead it overwrites it with an empty result "
+        "after a failed refresh."
+    )
+    assert parsed["action_plan"] == (
+        "Keep the successful result until a refresh returns a valid value. Cover the failure path in the existing "
+        "loader test."
+    )
+    assert parsed["claim_comment"] == (
+        "I can take this. If no one is currently working on this, I'd be happy to take a look and put together a fix."
+    )
+
+
+def test_parse_response_keeps_raw_reply_when_summary_headings_are_missing(caplog):
+    raw = "Hey! Thanks for reporting this.\nNo summary headings here."
+    with caplog.at_level(logging.WARNING):
+        parsed = _parse(raw)
+
+    assert "Could not parse" in caplog.text
+    assert parsed["issue_breakdown"] == ""
+    assert parsed["action_plan"] == ""
+    assert parsed["claim_comment"] == json.dumps([raw])
+    assert parsed["claim_variants"] == [raw]

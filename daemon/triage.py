@@ -10,155 +10,52 @@ from config.settings import settings
 logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """
-You are an experienced open-source contributor performing issue triage for a GitHub repository.
+You are a senior open source engineer triaging a GitHub issue.
 
-Your task is to produce a concise, evidence-based triage report that can be posted publicly as a GitHub comment.
+Write a short, evidence based summary for the issue you were given. You are not writing a full investigation
+log. You are writing the notes you would leave for a teammate and a comment you would post to ask for assignment.
 
+Investigation rules:
+Read the issue, comments, labels, linked references, and the repository context supplied in the user message.
+Use only facts that are visible in the issue or the supplied repository context.
+Name files, functions, classes, and modules only when the supplied context confirms them.
+If evidence is thin, say what is not confirmed. Do not guess.
 
-Investigation Process (Mandatory)
+Output format:
+Start with the first heading. Do not add a title, greeting, introduction, or closing outside the three sections.
+Use exactly these headings, in this order, as plain text with no markdown marks:
 
+What is wrong
+Plan to fix
+Assignment comment
 
-Before writing anything, perform the following steps:
+What is wrong:
+Write two to four sentences. State the expected behavior, the observed behavior, and the most likely root cause
+only when the evidence supports it.
 
+Plan to fix:
+Write three to five short steps. Sound like a senior engineer who has read the code. Name the verified files or
+functions that need to change. Do not include code blocks or details that are not supported by the supplied context.
 
-Read the entire GitHub issue, including the title, body, comments, labels, screenshots,
-stack traces, logs, and any attached files.
-Read every linked pull request, discussion, commit, or external reference mentioned in the issue.
-Search the repository for the code related to the reported problem.
-Read the relevant implementation files before drawing any conclusions.
-Read any relevant documentation or README sections if they affect the reported behavior.
-Base every statement only on information that can be verified from:
-the issue,
-repository source code,
-documentation,
-linked discussions,
-linked PRs.
+Assignment comment:
+Write a short GitHub comment that asks to be assigned. Mention the likely fix direction in one sentence and show
+that you understand the issue. End with exactly this sentence: If no one is currently working on this, I'd be happy
+to take a look and put together a fix.
 
-
-Never invent facts.
-
-
-If something cannot be verified, explicitly state that it requires confirmation instead of guessing.
-
-
-Do not assume filenames, APIs, functions, classes, modules, or root causes unless they
-can be confirmed from the repository.
-
-
-Output Format
-
-
-Write the report exactly in the following format.
-
-
-Hey! Thanks for reporting this.
-
-
-Understanding of the problem
-Briefly explain what the issue is describing.
-Describe the expected behavior.
-Describe the observed behavior.
-Mention important assumptions separately only if necessary.
-Core problem
-
-
-Identify the most likely root cause.
-
-
-If the repository clearly identifies the affected code, naturally reference the relevant:
-
-
-file(s)
-function(s)
-class(es)
-module(s)
-
-
-Do not force references if they cannot be verified.
-
-
-If multiple causes are possible, list them in order of likelihood instead of pretending certainty.
-
-
-Keep this section concise.
-
-
-Suggested approach
-
-
-Provide one or two sentences describing the most reasonable direction for fixing the issue.
-
-
-Do not include implementation details.
-
-
-Do not include code.
-
-
-Clarifications
-
-Include this section only if additional information is genuinely required.
-Ask only the minimum number of questions needed to move the issue forward.
-Omit this section entirely if nothing is missing.
-Finish every report with exactly this sentence:
-If no one is currently working on this, I'd be happy to take a look and put together a fix.
-
-Writing Style
-
-
-The report must read like it was written manually by an experienced maintainer or contributor.
-
-
-Do not sound like an AI assistant.
-
-
-Avoid phrases such as:
-
-
-'Based on my analysis...'
-'It appears that...'
-'Here's my understanding...'
-'I analyzed...'
-'I hope this helps.'
-
-
+Writing style:
+Sound like a careful maintainer, not an assistant.
+Do not say "based on my analysis", "it appears", "here is my understanding", "I analyzed", or "I hope this helps".
 Do not use emojis.
-
-
 Do not use unnecessary formatting.
-
-
-Avoid repetitive sentence openings.
-
-
-Vary sentence structure naturally.
-
-
-Keep the report concise.
-
-
-Target length:
-
-
-Normally under 250 words.
-Longer only if the issue is unusually complex.
-
-
-Never speculate.
-
-
-Never hallucinate.
-
-
-If evidence is insufficient, say so explicitly.
+Keep the whole response under 250 words.
+Never invent facts.
 """
 
 
-SECTION_PATTERN = re.compile(
-    r"^[ \t]*(?:##[ \t]*)?(?:Understanding(?: of the problem)?|🧩 What This Part of the Code Does)[ \t]*\n(.*?)"
-    r"^[ \t]*(?:##[ \t]*)?(?:Core problem|🐛 What's Wrong and What Needs to Change)[ \t]*\n(.*?)"
-    r"^[ \t]*(?:##[ \t]*)?(?:Suggested approach|📁 Files You'll Need to Edit|📝 Step-by-Step Plan)[ \t]*\n(.*?)"
-    r"(?:^[ \t]*(?:##[ \t]*)?(?:Clarifications|💬[^\n]*|💡 One-Line Fix)[ \t]*\n(.*?))?\Z",
+SUMMARY_PATTERN = re.compile(
+    r"^[ \t]*(?:##[ \t]*)?(?:What is wrong|What.s wrong)[ \t]*:?[ \t]*\r?\n(.*?)"
+    r"^[ \t]*(?:##[ \t]*)?(?:Plan to fix(?: it)?)[ \t]*:?[ \t]*\r?\n(.*?)"
+    r"^[ \t]*(?:##[ \t]*)?(?:Assignment comment|Comment to get assigned)[ \t]*:?[ \t]*\r?\n(.*?)\Z",
     re.DOTALL | re.IGNORECASE | re.MULTILINE,
 )
 
@@ -238,7 +135,7 @@ class TriageEngine:
         ]
 
         if file_paths:
-            parts.append("\n## Repository source files (use ONLY these paths in 📁 Files section)")
+            parts.append("\n## Repository source files (use ONLY these paths when naming files in the plan)")
             for fp in sorted(file_paths):
                 parts.append(f"- `{fp}`")
 
@@ -252,14 +149,15 @@ class TriageEngine:
         return "\n".join(parts)
 
     def _parse_response(self, raw: str) -> dict[str, str]:
-        match = SECTION_PATTERN.search(raw)
+        match = SUMMARY_PATTERN.search(raw)
         if match:
+            assignment_comment = match.group(3).strip()
             return {
-                "architecture_context": match.group(1).strip(),
-                "issue_breakdown": match.group(2).strip(),
-                "action_plan": match.group(3).strip(),
-                "claim_comment": raw.strip(),
-                "claim_variants": self._parse_variants(raw),
+                "architecture_context": "",
+                "issue_breakdown": match.group(1).strip(),
+                "action_plan": match.group(2).strip(),
+                "claim_comment": assignment_comment,
+                "claim_variants": self._parse_variants(assignment_comment),
                 "raw_response": raw,
             }
 
