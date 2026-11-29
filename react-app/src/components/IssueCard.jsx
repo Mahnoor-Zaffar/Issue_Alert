@@ -330,12 +330,22 @@ export default function IssueCard({ issue, onTriageClick, showToast, onDismiss, 
             </span>
           )}
 
-          {issue.status === "complete" && issue.triage && (
+          {issue.status === "complete" && issue.triage && issue.report_requested && (
             <button
               onClick={(e) => { e.stopPropagation(); onTriageClick?.(issue); }}
               className="text-xs font-medium px-[8px] py-[3px] rounded-sm text-primary hover:bg-primary/10 transition-colors"
             >
               View Report
+            </button>
+          )}
+
+          {issue.status === "complete" && !issue.report_requested && (
+            <button
+              onClick={handleTriage}
+              disabled={triaging}
+              className="text-xs font-medium px-[8px] py-[3px] rounded-sm text-primary hover:bg-primary/10 transition-colors border border-primary/30 disabled:opacity-40"
+            >
+              {triaging ? "..." : "Get report"}
             </button>
           )}
 
@@ -348,7 +358,7 @@ export default function IssueCard({ issue, onTriageClick, showToast, onDismiss, 
             </button>
           )}
 
-          {issue.triage && (
+          {issue.triage && issue.report_requested && (
             <button
               onClick={(e) => { e.stopPropagation(); onTriageClick?.(issue, true); }}
               className="text-xs font-medium px-[8px] py-[3px] rounded-sm text-ink-tertiary hover:text-primary hover:bg-primary/10 transition-colors"

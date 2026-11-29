@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 import api.routes as routes
 from claimability.service import _decorate
 from config.settings import settings
-from db.store import init_db, insert_issue
+from db.store import get_issue, init_db, insert_issue, update_issue_status
 from tests.claimability_helpers import make_issue
 
 
@@ -113,6 +113,23 @@ def test_stale_detail_shows_warning_and_hides_prepared_comment(tmp_path, monkeyp
     assert eligibility["verify_now_enabled"] is True
     assert eligibility["evidence_summary"]["comment_count"] == 0
     assert eligibility["prepared_claim_comment"] is None
+
+
+def test_triage_request_marks_report_requested(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_path", tmp_path / "triage-request.db")
+    init_db()
+    issue_id = insert_issue(make_issue())
+    update_issue_status(issue_id, "complete")
+    monkeypatch.setattr(routes, "get_engine", lambda: FakeEngine())
+
+    from api.main import app
+
+    with TestClient(app) as client:
+        response = client.post(f"/api/issues/{issue_id}/triage")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "queued"
+    assert get_issue(issue_id)["report_requested"] is True
 
 
 def test_claimability_endpoints_are_localhost_only(tmp_path, monkeypatch):

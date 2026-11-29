@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS issues (
     error_message   TEXT,
     is_bounty       INTEGER NOT NULL DEFAULT 0,
     bounty_amount   REAL,
+    report_requested INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );

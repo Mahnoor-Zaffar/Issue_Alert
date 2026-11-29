@@ -38,6 +38,7 @@ MIGRATIONS = [
     "ALTER TABLE issues ADD COLUMN is_small_target INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE general_repos ADD COLUMN is_long_window INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE issues ADD COLUMN is_long_window INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE issues ADD COLUMN report_requested INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE daemon_state ADD COLUMN skip_label INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE daemon_state ADD COLUMN skip_language INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE daemon_state ADD COLUMN skip_quality INTEGER NOT NULL DEFAULT 0",
@@ -903,8 +904,13 @@ def parse_difficulty(text: str) -> str | None:
 # ── Triage Queue ──────────────────────────────────────────
 
 
-def enqueue_triage(issue_id: int) -> None:
+def enqueue_triage(issue_id: int, *, report_requested: bool = False) -> None:
     with get_connection() as conn:
+        if report_requested:
+            conn.execute(
+                "UPDATE issues SET report_requested = 1, updated_at = ? WHERE id = ?",
+                (_utcnow(), issue_id),
+            )
         conn.execute(
             "INSERT OR IGNORE INTO triage_requests (issue_id) VALUES (?)",
             (issue_id,),
@@ -1423,6 +1429,7 @@ def _row_to_issue(row: sqlite3.Row) -> dict[str, Any]:
     issue["bookmarked"] = bool(issue.get("bookmarked"))
     issue["dismissed"] = bool(issue.get("dismissed"))
     issue["claimed"] = bool(issue.get("claimed"))
+    issue["report_requested"] = bool(issue.get("report_requested"))
     difficulty = issue.pop("difficulty", None)
     pr_url = issue.pop("pr_url", None)
     pr_head_sha = issue.pop("pr_head_sha", None)

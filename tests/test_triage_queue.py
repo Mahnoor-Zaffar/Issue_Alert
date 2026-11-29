@@ -47,6 +47,17 @@ def test_triage_candidates_respect_limit(db):
     assert store.get_triage_candidates(2) == [1, 2]
 
 
+def test_enqueue_triage_marks_only_requested_reports(db):
+    automatic = _issue(10, 1.0)
+    requested = _issue(11, 1.0)
+
+    store.enqueue_triage(automatic)
+    store.enqueue_triage(requested, report_requested=True)
+
+    assert store.get_issue(automatic)["report_requested"] is False
+    assert store.get_issue(requested)["report_requested"] is True
+
+
 SUMMARY_PLAIN_REPORT = (
     "What is wrong\n"
     "The loader is expected to keep the first successful result. Instead it overwrites it with an empty result "

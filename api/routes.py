@@ -249,7 +249,7 @@ async def api_bookmark_issue(issue_id: int, body: FlagBody):
         raise HTTPException(status_code=404, detail="Issue not found")
     set_issue_flag(issue_id, "bookmarked", body.value)
     if body.value and issue.get("status") != "complete":
-        enqueue_triage(issue_id)
+        enqueue_triage(issue_id, report_requested=True)
         request_poll()
     return get_issue(issue_id)
 
@@ -381,7 +381,7 @@ async def api_batch_triage(body: dict):
         if not issue or issue.get("status") == "complete" or issue.get("status") in ("extracting", "triaging"):
             continue
         update_issue_status(issue_id, "pending")
-        enqueue_triage(issue_id)
+        enqueue_triage(issue_id, report_requested=True)
         queued += 1
     if queued:
         request_poll()
@@ -394,7 +394,7 @@ async def api_queue_pending_triage(body: TriageQueueBody | None = None):
     limit = max(1, min(body.limit if body else 10, 50))
     ids = get_triage_candidates(limit)
     for issue_id in ids:
-        enqueue_triage(issue_id)
+        enqueue_triage(issue_id, report_requested=True)
     if ids:
         request_poll()
     return {"status": "queued", "queued": len(ids), "ids": ids}
@@ -405,12 +405,10 @@ async def api_triage_issue(issue_id: int):
     issue = get_issue(issue_id)
     if not issue:
         raise HTTPException(status_code=404, detail="Issue not found")
-    if issue.get("status") == "complete":
-        raise HTTPException(status_code=400, detail="Issue already triaged")
     if issue.get("status") in ("extracting", "triaging"):
         raise HTTPException(status_code=400, detail="Triage already in progress")
     update_issue_status(issue_id, "pending")
-    enqueue_triage(issue_id)
+    enqueue_triage(issue_id, report_requested=True)
     request_poll()
     return {"status": "queued", "message": "Triage queued — check back in a moment"}
 
