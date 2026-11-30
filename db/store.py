@@ -140,11 +140,6 @@ def _freshness_cutoff_iso() -> str:
     return cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _long_window_cutoff_iso() -> str:
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=settings.issue_long_window_minutes)
-    return cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def _visible_issue_clauses(
     *,
     show_dismissed: bool = False,
@@ -159,12 +154,7 @@ def _visible_issue_clauses(
     if bookmarked_only:
         clauses.append("i.bookmarked = 1")
     if not include_stale:
-        clauses.append(
-            "(COALESCE(i.is_small_target, 0) = 1 OR "
-            "(i.github_created_at IS NOT NULL AND i.github_created_at >= "
-            "CASE WHEN COALESCE(i.is_long_window, 0) = 1 THEN ? ELSE ? END))"
-        )
-        params.append(_long_window_cutoff_iso())
+        clauses.append("i.github_created_at IS NOT NULL AND i.github_created_at >= ?")
         params.append(_freshness_cutoff_iso())
 
     return clauses, params
@@ -1080,12 +1070,7 @@ def list_issues(
     if bounty_only:
         clauses.append("i.is_bounty = 1")
     if hide_old_unclaimed:
-        clauses.append(
-            "(i.claimed = 1 OR COALESCE(i.is_small_target, 0) = 1 "
-            "OR i.github_created_at IS NULL OR i.github_created_at >= "
-            "CASE WHEN COALESCE(i.is_long_window, 0) = 1 THEN ? ELSE ? END)"
-        )
-        params.append(_long_window_cutoff_iso())
+        clauses.append("(i.claimed = 1 OR (i.github_created_at IS NOT NULL AND i.github_created_at >= ?))")
         params.append(_freshness_cutoff_iso())
 
     where = " AND ".join(clauses)

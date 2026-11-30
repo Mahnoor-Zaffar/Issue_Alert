@@ -9,6 +9,7 @@ import BountyPopup from "./components/BountyPopup";
 import { useSSE } from "./useSSE";
 import { usePaginatedIssues, PAGE_SIZE } from "./usePaginatedIssues";
 import { fetchIssue, fetchIssues, fetchStats, fetchStatsHistory, triggerPoll, setBookmark, dismissIssue, fetchTopPicks, fetchResume, fetchPRs } from "./api";
+import { githubAge } from "./utils";
 
 const DIFFICULTY_OPTIONS = [
   { value: "", label: "All difficulties" },
@@ -104,7 +105,7 @@ function sortIssues(list, sortBy) {
   const sorted = [...list];
   switch (sortBy) {
     case "oldest":
-      sorted.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+      sorted.sort((a, b) => new Date(githubAge(a)) - new Date(githubAge(b)));
       break;
     case "stars_desc":
       sorted.sort((a, b) => (b.repo_stars || 0) - (a.repo_stars || 0));
@@ -116,7 +117,7 @@ function sortIssues(list, sortBy) {
       sorted.sort((a, b) => (a.repo_full_name || "").localeCompare(b.repo_full_name || ""));
       break;
     default:
-      sorted.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      sorted.sort((a, b) => new Date(githubAge(b)) - new Date(githubAge(a)));
   }
   return sorted;
 }
@@ -565,7 +566,7 @@ export default function App() {
             Issue Feed
           </h1>
           <p className="text-[13px] text-ink-subtle mt-2.5">
-            Unclaimed issues from 50+ star repos (last 2 days), surfaced in real time.
+            Unclaimed issues from 50+ star repos (last 24 hours), surfaced in real time.
           </p>
         </header>
 

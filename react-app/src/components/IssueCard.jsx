@@ -9,7 +9,7 @@ async function dismissRepo(repo) {
   });
   return res.json();
 }
-import { timeAgo } from "../utils";
+import { githubAge, timeAgo } from "../utils";
 
 const DIFFICULTY_LABELS = { easy: "Easy", medium: "Medium", hard: "Hard" };
 const STATUS_LABELS = {
@@ -279,7 +279,7 @@ export default function IssueCard({ issue, onTriageClick, showToast, onDismiss, 
               {STATUS_LABELS[issue.status] || issue.status}
             </span>
             <span className="text-[10px] text-ink-tertiary">
-              #{issue.number} · {timeAgo(issue.created_at)}
+              #{issue.number} · {timeAgo(githubAge(issue))}
             </span>
           </div>
         </div>

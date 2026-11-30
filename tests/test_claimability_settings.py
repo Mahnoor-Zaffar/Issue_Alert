@@ -46,3 +46,11 @@ def test_claimability_defaults_keep_shadow_mode_and_spec_budgets():
     assert len(config.claimability_claim_patterns) == 8
     assert config.api_host == "127.0.0.1"
     assert config.api_port == 8090
+
+
+def test_discovery_defaults_are_one_day():
+    config = Settings(**base_values())
+
+    assert config.issue_discovery_window_minutes == 1440
+    assert config.issue_long_window_minutes == 1440
+    assert config.search_lookback_minutes == 1440

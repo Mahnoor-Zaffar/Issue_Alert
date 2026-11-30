@@ -1,3 +1,7 @@
+export function githubAge(issue) {
+  return issue?.github_created_at || issue?.created_at || null;
+}
+
 export function timeAgo(dateStr) {
   if (!dateStr) return "";
   const now = Date.now();
