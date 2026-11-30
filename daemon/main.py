@@ -860,6 +860,7 @@ async def run() -> None:
         "OpenMS",
         "OWASP",
         "sugarlabs",
+        "temporalio",
     ]
     resume_repos = set(priority_repos)
     replace_priority_repos(priority_repos, high_priority=resume_repos)
