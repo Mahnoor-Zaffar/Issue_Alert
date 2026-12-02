@@ -25,7 +25,6 @@ REASON_CODES = (
     "TOPIC_FILTER_REJECT",
     "REPO_ARCHIVED",
     "CONTRIBUTOR_WORK",
-    "ALREADY_ALERTED_SAME_STATE",
     "ALREADY_REJECTED_SAME_STATE",
     "STALE_RESULT",
     "VERIFICATION_FAILED",
@@ -476,8 +475,12 @@ def evaluate_snapshot(
     if contributor_work:
         codes.append("CONTRIBUTOR_WORK")
 
-    if _notification_sent_for_state(history, fingerprint, last_notified_fingerprint, notification_channels):
-        codes.append("ALREADY_ALERTED_SAME_STATE")
+    # Notification dedupe is not a claimability failure. An issue that was
+    # alerted for this state stays eligible (see the state transitions in the
+    # spec); the dispatcher uses this flag to avoid sending twice.
+    already_alerted = _notification_sent_for_state(
+        history, fingerprint, last_notified_fingerprint, notification_channels
+    )
     if codes and any(
         event.get("event_type") == "decision"
         and event.get("status") == "rejected"
@@ -548,6 +551,7 @@ def evaluate_snapshot(
         "github_id": github_id,
         "status": status,
         "reason_codes": ordered_codes,
+        "already_alerted": already_alerted,
         "evidence": evidence,
         "state_fingerprint": fingerprint,
         "verified_at": verified_at,

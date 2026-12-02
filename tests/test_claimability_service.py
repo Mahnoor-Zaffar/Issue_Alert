@@ -132,7 +132,25 @@ async def test_dispatch_forces_fresh_check_and_dedupes_by_fingerprint(engine_db,
     assert first["sent"] == ["dashboard", "macos"]
     assert second["sent"] == []
     assert second["skipped"] == ["dashboard", "macos"]
+    assert second["reason"] == "already_alerted"
+    assert get_eligibility(101)["status"] == "eligible"
     assert sent == ["A good first issue"]
+    await engine.close()
+
+
+async def test_dispatch_dedupe_does_not_mark_issue_rejected(engine_db, monkeypatch):
+    """Alert dedupe must not flip a claimable issue to rejected."""
+    monkeypatch.setattr(settings, "claimability_engine_enabled", True)
+    engine = make_service()
+
+    await engine.dispatch(101, channels=("dashboard", "macos"), senders={})
+
+    stored = get_eligibility(101)
+    assert stored["status"] == "eligible"
+    assert stored["reason_codes"] == []
+    panel = await engine.panel(101)
+    assert panel["status"] == "eligible"
+    assert panel["stale"] is False
     await engine.close()
 
 

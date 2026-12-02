@@ -110,8 +110,10 @@ export default function Sidebar({ stats, statsHistory, connected, onPollNow, onR
     }
   }, [showToast]);
 
-  const remaining = rateLimit?.remaining;
-  const ratePct = remaining != null ? Math.round((remaining / 5000) * 100) : null;
+  const ratePool = rateLimit?.pools?.graphql || rateLimit?.pools?.core || null;
+  const remaining = ratePool?.remaining ?? rateLimit?.remaining;
+  const rateLimitTotal = ratePool?.limit ?? 5000;
+  const ratePct = remaining != null ? Math.round((remaining / rateLimitTotal) * 100) : null;
 
   return (
     <aside className="w-[272px] shrink-0 h-screen sticky top-0 flex flex-col p-4 border-r border-hairline bg-canvas overflow-y-auto gap-[9px]">
@@ -158,7 +160,7 @@ export default function Sidebar({ stats, statsHistory, connected, onPollNow, onR
           <div className="flex items-center justify-between mb-2">
             <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">API Rate</span>
             <span className={`text-[11px] font-semibold tabular-nums ${ratePct <= 20 ? "text-error" : "text-ink-muted"}`}>
-              {remaining}<span className="text-ink-tertiary">/5000</span>
+              {remaining}<span className="text-ink-tertiary">/{rateLimitTotal}</span>
             </span>
           </div>
           <div className="h-[6px] rounded-full bg-hairline overflow-hidden">

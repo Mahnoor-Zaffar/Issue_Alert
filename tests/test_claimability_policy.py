@@ -199,7 +199,9 @@ def test_returning_fingerprint_can_be_eligible_again():
         last_notified_fingerprint=fingerprint,
         notification_channels=("macos",),
     )
-    assert "ALREADY_ALERTED_SAME_STATE" in repeated["reason_codes"]
+    assert repeated["status"] == "eligible"
+    assert repeated["reason_codes"] == []
+    assert repeated["already_alerted"] is True
 
 
 def test_evidence_never_contains_raw_issue_or_comment_bodies():

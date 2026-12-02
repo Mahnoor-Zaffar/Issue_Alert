@@ -179,6 +179,7 @@ def _decorate(row: dict[str, Any] | None, *, now: Any = None) -> dict[str, Any]:
         "github_id": row.get("github_id") if row else None,
         "status": freshness["status"],
         "reason_codes": freshness["reason_codes"],
+        "already_alerted": bool(row.get("already_alerted")) if row else False,
         "evidence": row.get("evidence") or {} if row else {},
         "state_fingerprint": row.get("state_fingerprint") or "" if row else "",
         "verified_at": row.get("verified_at") if row else None,
@@ -432,9 +433,9 @@ class ClaimabilityService:
             notification_channels=channels,
         )
         if result["status"] != "eligible" or result["stale"]:
-            if "ALREADY_ALERTED_SAME_STATE" in result["reason_codes"]:
-                return {"sent": [], "skipped": list(channels), "reason": "already_alerted"}
             return {"sent": [], "skipped": "not_eligible", "reason_codes": result["reason_codes"]}
+        if result.get("already_alerted"):
+            return {"sent": [], "skipped": list(channels), "reason": "already_alerted"}
         fingerprint = result["state_fingerprint"]
         stored = get_eligibility(github_id) or {}
         issue_data = issue or get_issue_by_github_id(github_id) or {}
