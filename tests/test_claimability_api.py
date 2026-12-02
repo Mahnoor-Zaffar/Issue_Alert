@@ -27,6 +27,9 @@ class FakeEngine:
         result["evidence_summary"] = {}
         return result
 
+    async def claim_comment(self, github_id):
+        return "Prepared comment"
+
     def health(self):
         return {
             "engine_status": "shadow",
@@ -54,6 +57,10 @@ def test_detail_verify_health_and_trigger_poll(tmp_path, monkeypatch):
         verified = client.post("/api/issues/1/verify", json={"force": True})
         assert verified.status_code == 200
         assert verified.json()["state_fingerprint"] == "fp123"
+
+        comment = client.post("/api/issues/1/claim-comment", json={})
+        assert comment.status_code == 200
+        assert comment.json()["claim_comment"] == "Prepared comment"
 
         health = client.get("/api/health")
         assert health.json()["engine_status"] == "shadow"

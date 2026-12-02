@@ -67,6 +67,10 @@ export function verifyEligibility(id, force = false) {
   return post(`/api/issues/${id}/verify`, { force });
 }
 
+export function fetchClaimComment(id) {
+  return post(`/api/issues/${id}/claim-comment`, {});
+}
+
 export function reTriage(id) {
   return post(`/api/issues/${id}/triage`);
 }

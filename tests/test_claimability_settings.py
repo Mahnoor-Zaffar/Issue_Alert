@@ -5,7 +5,12 @@ from config.settings import Settings
 
 
 def base_values():
-    return {"github_token": "read-only-token", "llm_api_key": "unused-in-policy"}
+    # Ignore the local .env so tests assert code defaults, not runtime overrides.
+    return {
+        "_env_file": None,
+        "github_token": "read-only-token",
+        "llm_api_key": "unused-in-policy",
+    }
 
 
 def test_environment_overrides_claimability_defaults(monkeypatch):

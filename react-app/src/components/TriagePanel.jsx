@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
-import { reTriage, openPR, fetchPRDetails, setClaimed, verifyEligibility } from "../api";
+import { reTriage, openPR, fetchPRDetails, setClaimed, verifyEligibility, fetchClaimComment } from "../api";
 
 function Section({ title, children }) {
   return (
@@ -30,28 +30,35 @@ export default function TriagePanel({ issue, onClose, showToast }) {
   const [retriageMsg, setRetriageMsg] = useState("");
   const [claiming, setClaiming] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [variantIx, setVariantIx] = useState(0);
   const [eligibility, setEligibility] = useState(issue?.eligibility || null);
   const [verifying, setVerifying] = useState(false);
+  const [claimComment, setClaimComment] = useState("");
 
   useEffect(() => {
     setEligibility(issue?.eligibility || null);
   }, [issue?.id, issue?.eligibility]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setClaimComment("");
+    if (!issue?.id) return undefined;
+    fetchClaimComment(issue.id)
+      .then((data) => {
+        if (!cancelled) setClaimComment(data?.claim_comment || "");
+      })
+      .catch(() => {
+        if (!cancelled) setClaimComment("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [issue?.id]);
+
   const t = issue?.triage;
   const prUrl = t?.pr_url;
   const prStatus = t?.pr_status;
-  const triageComment = t?.claim_comment || "";
-  const claimVariants = t?.claim_variants?.length ? t.claim_variants : triageComment ? [triageComment] : [];
-  const engineCommentOk = !eligibility || (eligibility.status === "eligible" && !eligibility.stale);
-  const engineComment = engineCommentOk ? eligibility?.prepared_claim_comment || "" : "";
-  const safeVariantIx = claimVariants.length ? variantIx % claimVariants.length : 0;
-  const claimComment = claimVariants[safeVariantIx] || triageComment || engineComment;
-  const hasMultiple = claimVariants.length > 1;
-
-  const cycleVariant = useCallback(() => {
-    setVariantIx((prev) => (prev + 1) % claimVariants.length);
-  }, [claimVariants.length]);
+  const claimAllowed = eligibility?.status === "eligible" && !eligibility.stale;
+  const assignmentNote = claimAllowed ? t?.claim_comment || "" : "";
 
   const handleReTriage = useCallback(async () => {
     setRetriaging(true);
@@ -135,6 +142,8 @@ export default function TriagePanel({ issue, onClose, showToast }) {
     try {
       const data = await verifyEligibility(issue.id, true);
       setEligibility(data);
+      const freshComment = await fetchClaimComment(issue.id);
+      setClaimComment(freshComment?.claim_comment || "");
       showToast?.(`Claimability: ${data.status}`, data.status === "eligible" ? "success" : "info");
     } catch (e) {
       showToast?.(e?.message || "Verify now failed", "error");
@@ -232,8 +241,14 @@ export default function TriagePanel({ issue, onClose, showToast }) {
             {renderMD(t.action_plan)}
           </Section>
 
+          {assignmentNote && (
+            <Section title="Assignment comment">
+              <p className="text-[13px] text-ink-muted leading-relaxed">{assignmentNote}</p>
+            </Section>
+          )}
+
           {claimComment && (
-            <Section title="Comment to get assigned">
+            <Section title="Claim comment">
               <div className="bg-success/5 border border-success/20 rounded-md p-3">
                 <p className="text-[13px] text-ink-muted leading-relaxed mb-2">{claimComment}</p>
                 <div className="flex gap-2 flex-wrap">
@@ -249,14 +264,6 @@ export default function TriagePanel({ issue, onClose, showToast }) {
                   >
                     Copy &amp; Open
                   </button>
-                  {hasMultiple && (
-                    <button
-                      onClick={cycleVariant}
-                      className="text-xs font-medium px-[10px] py-[4px] rounded-lg bg-surface-1 text-ink border border-hairline hover:bg-surface-2 transition-colors cursor-pointer"
-                    >
-                      Try another ({variantIx + 1}/{claimVariants.length})
-                    </button>
-                  )}
                 </div>
               </div>
             </Section>

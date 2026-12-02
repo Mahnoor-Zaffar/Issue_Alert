@@ -229,6 +229,20 @@ async def api_verify_issue(issue_id: int, request: Request, body: VerifyBody | N
         raise HTTPException(status_code=503, detail=f"Verifier unavailable: {type(exc).__name__}") from exc
 
 
+@router.post("/api/issues/{issue_id}/claim-comment")
+async def api_claim_comment(issue_id: int, request: Request):
+    _require_localhost(request)
+    issue = get_issue(issue_id)
+    if not issue:
+        raise HTTPException(status_code=404, detail="Issue not found")
+    try:
+        comment = await get_engine().claim_comment(issue["github_id"])
+    except Exception as exc:
+        logger.exception("Claimability claim comment unavailable for issue %s", issue_id)
+        raise HTTPException(status_code=503, detail=f"Claim comment unavailable: {type(exc).__name__}") from exc
+    return {"claim_comment": comment}
+
+
 @router.get("/api/issues/{issue_id}")
 async def api_get_issue(issue_id: int, request: Request):
     _require_localhost(request)

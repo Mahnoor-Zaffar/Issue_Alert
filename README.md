@@ -95,7 +95,7 @@ flowchart TD
     L --> M["Pending, sent or failed event"]
 ```
 
-A stable fingerprint reuses a fresh cached result on the next poll. A changed fingerprint or an explicit Verify now request forces a new check, with refresh limited to one forced check per issue per 60 seconds. Alerts are deduplicated by issue, fingerprint and channel, so a return to an older fingerprint can notify again. The engine is authoritative in both modes: with cutover off the legacy check still runs for comparison, mismatches are logged, and alerts stay suppressed. The language model is not involved in eligibility, and no path writes to a third party repository.
+A stable fingerprint reuses a fresh cached result on the next poll. A changed fingerprint or an explicit Verify now request forces a new check, with refresh limited to one forced check per issue per 60 seconds. Claim comments use a dedicated endpoint that forces a fresh check and returns text only when the result is eligible and fresh. Alerts are deduplicated by issue, fingerprint and channel, so a return to an older fingerprint can notify again. The engine is authoritative in both modes: with cutover off the legacy check still runs for comparison, mismatches are logged, and alerts stay suppressed. The language model is not involved in eligibility, and no path writes to a third party repository.
 
 ---
 
@@ -214,9 +214,11 @@ Environment-driven configuration via `.env` (see `.env.example`):
 | `LLM_API_KEY` | Yes | — | LLM provider key (OpenRouter or OpenAI) |
 | `LLM_MODEL` | No | `gpt-4o-mini` | Triage / review model |
 | `LLM_BASE_URL` | No | `https://openrouter.ai/api/v1` | OpenAI-compatible base URL |
-| `POLL_INTERVAL_SECONDS` | No | `60` | Poll cadence |
-| `ISSUE_DISCOVERY_WINDOW_MINUTES` | No | `10080` | Initial scan window (7 days) |
-| `MAX_ISSUE_COMMENTS` | No | `5` | Max commentary before considered claimed (`0` = untouched) |
+| `POLL_INTERVAL_SECONDS` | No | `1800` | Poll cadence |
+| `ISSUE_DISCOVERY_WINDOW_MINUTES` | No | `1440` | Discovery window for GitHub created issues (24 hours) |
+| `ISSUE_LONG_WINDOW_MINUTES` | No | `1440` | Long window target setting, now the same 24 hour rule |
+| `SEARCH_LOOKBACK_MINUTES` | No | `1440` | Search lookback window (24 hours) |
+| `MAX_ISSUE_COMMENTS` | No | `3` | Legacy discovery prefilter. Claimability uses a zero comment threshold |
 | `MIN_REPO_STARS` | No | `1000` | Star threshold for candidate repos |
 | `DATABASE_PATH` | No | `./data/triage.db` | SQLite location |
 | `API_HOST` / `API_PORT` | No | `127.0.0.1` / `8090` | Bind address. The dashboard binds only to loopback; a reverse proxy is out of scope. |
@@ -282,6 +284,7 @@ Issue_Alert/
 | `/api/issues` | GET | List issues; filter by language, status, label, difficulty, bookmark, priority, bounty |
 | `/api/issues/{id}` | GET | Single issue incl. triage report and claimability panel |
 | `/api/issues/{id}/verify` | POST | Force a fresh claimability check, at most once per 60 seconds |
+| `/api/issues/{id}/claim-comment` | POST | Force a fresh check and return the prepared claim comment only when eligible and fresh |
 | `/api/issues/{id}/bookmark` | POST | Toggle bookmark |
 | `/api/issues/{id}/dismiss` | POST | Dismiss / restore |
 | `/api/issues/{id}/view` | POST | Mark viewed (removes from feed) |
