@@ -112,6 +112,33 @@ def _ordered(codes: list[str]) -> list[str]:
     return [code for code in REASON_CODES if code in present]
 
 
+def _history_summary(history: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Compact history for evidence storage.
+
+    Storing the full previous evidence made each decision recursively embed the
+    prior 20 decisions, which grew the database by hundreds of megabytes per
+    event. Keep only the fields the policy and UI actually read.
+    """
+    summary: list[dict[str, Any]] = []
+    for event in (history or [])[:20]:
+        entry = {
+            "id": event.get("id"),
+            "event_type": event.get("event_type"),
+            "status": event.get("status"),
+            "reason_codes": event.get("reason_codes") or [],
+            "state_fingerprint": event.get("state_fingerprint"),
+            "created_at": event.get("created_at"),
+            "channel": event.get("channel"),
+        }
+        event_evidence = event.get("evidence")
+        if isinstance(event_evidence, dict):
+            dedupe = event_evidence.get("dedupe")
+            if dedupe:
+                entry["evidence"] = {"dedupe": dedupe}
+        summary.append(entry)
+    return summary
+
+
 def build_state_fingerprint(snapshot: dict[str, Any]) -> str:
     """Versioned SHA-256 over the named canonical GitHub inputs."""
     issue = snapshot.get("issue") or {}
@@ -332,7 +359,7 @@ def evaluate_snapshot(
                 "timeline": [],
                 "linked_prs": [],
                 "pagination": pagination,
-                "history": history[:20],
+                "history": _history_summary(history),
             },
             "state_fingerprint": fingerprint,
             "verified_at": to_iso(now),
@@ -514,7 +541,7 @@ def evaluate_snapshot(
         ],
         "linked_prs": link_evidence,
         "pagination": pagination,
-        "history": history[:20],
+        "history": _history_summary(history),
     }
 
     return {

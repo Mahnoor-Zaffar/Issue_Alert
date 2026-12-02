@@ -166,7 +166,14 @@ export default function App() {
   const [filterSaved, setFilterSaved] = useState(initial.filterSaved);
   const [filterClaimed, setFilterClaimed] = useState(initial.filterClaimed);
   const [filterBounty, setFilterBounty] = useState(initial.filterBounty);
-  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(() => {
+    try {
+      const saved = localStorage.getItem("liveFeed");
+      return saved === null ? true : saved === "1";
+    } catch {
+      return true;
+    }
+  });
   const [desktopNotif, setDesktopNotif] = useState(false);
   const [filterPriority, setFilterPriority] = useState(initial.filterPriority);
   const [searchQuery, setSearchQuery] = useState(initial.searchQuery);
@@ -445,6 +452,12 @@ export default function App() {
   useEffect(() => {
     loadStats();
   }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("liveFeed", autoRefresh ? "1" : "0");
+    } catch {}
+  }, [autoRefresh]);
 
   useEffect(() => {
     refetchPriority();

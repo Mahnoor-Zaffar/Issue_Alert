@@ -670,8 +670,8 @@ async def poll_cycle(
     )
 
     update_poll_state(
-        len(issues),
-        new_count,
+        len(all_priority) + len(issues),
+        priority_new + new_count,
         total_count,
         message,
         skip_label=skipped_label,

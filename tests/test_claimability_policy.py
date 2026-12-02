@@ -152,6 +152,19 @@ def test_maintainer_work_label_edit_rejects():
     assert "CONTRIBUTOR_WORK" in result["reason_codes"]
 
 
+def test_evidence_history_is_compact_and_not_recursive():
+    snapshot = make_snapshot()
+    nested_history = [{"event_type": "decision", "status": "eligible", "evidence": {"history": ["x" * 200000]}}]
+
+    result = policy.evaluate_snapshot(snapshot, github_id=101, history=nested_history)
+
+    stored = result["evidence"]["history"]
+    assert len(stored) == 1
+    assert stored[0]["event_type"] == "decision"
+    assert "history" not in stored[0].get("evidence", {})
+    assert len(json.dumps(stored)) < 5000
+
+
 def test_returning_fingerprint_can_be_eligible_again():
     snapshot = make_snapshot()
     fingerprint = policy.build_state_fingerprint(snapshot)
