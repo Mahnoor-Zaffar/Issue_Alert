@@ -51,7 +51,7 @@ A FastAPI + React dashboard backed by a SQLite (WAL) datastore and a background 
 
 ## 4. Targets currently tracked
 
-The daemon's curated set in `daemon/main.py::run()` contains **19 priority targets**, all `is_high_priority=1`. Bare names are **org-level targets** (`is_org=1`, searched via `org:<login>` and covering every repo in the org). `git/git` and the `owner/repo` entries are normal repos.
+The daemon's curated set in `daemon/main.py::run()` contains **20 priority targets**, all `is_high_priority=1`. Bare names are **org-level targets** (`is_org=1`, searched via `org:<login>` and covering every repo in the org). `git/git` and the `owner/repo` entries are normal repos.
 
 | Target | Type | Intent / notes |
 |---|---|---|
@@ -74,6 +74,7 @@ The daemon's curated set in `daemon/main.py::run()` contains **19 priority targe
 | `OWASP` | org | Security tooling, scanners, auth, dependencies |
 | `sugarlabs` | org | Education / Sugar activities / Python / GTK |
 | `temporalio` | org | Durable execution and workflow SDKs |
+| `GenAI-Security-Project` | org | GenAI security tooling and research projects |
 
 The **general feed is empty** (`general_repos = []`). All surfaced issues are priority.
 
@@ -130,7 +131,7 @@ Coverage check already done: `blender`, `numfocus`, `pyOpenSci` have **0** fresh
 - Daemon: `python -m daemon.main`; restarted after cutover, polling every 1800s with a last 1440 minutes (24 hours) discovery window.
 - Health: `http://localhost:8090/api/health` → `status: ok`, `engine_status: enabled`, `uncertain_count: 0`, `queue_backlog: 0`, `errors: 0`.
 - DB: `data/triage.db`
-  - 19 priority targets (including `temporalio`), 0 general targets, 0 user-added.
+  - 20 priority targets (including `temporalio` and `GenAI-Security-Project`), 0 general targets, 0 user-added.
   - 103 issues at the cutover check: **72 complete, 31 pending**.
   - 72 triage reports.
   - Eligibility events: 620 poll, 143 digest, 10 retry, 8 claim-comment, 3 panel, 2 api; 30 `notification_pending` and 30 `notification_sent`, all `channel=macos`.

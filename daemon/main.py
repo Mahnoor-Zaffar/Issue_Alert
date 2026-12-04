@@ -861,6 +861,7 @@ async def run() -> None:
         "OWASP",
         "sugarlabs",
         "temporalio",
+        "GenAI-Security-Project",
     ]
     resume_repos = set(priority_repos)
     replace_priority_repos(priority_repos, high_priority=resume_repos)
