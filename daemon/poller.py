@@ -29,26 +29,36 @@ _GOOD_ISSUE_LABELS = frozenset({"good first issue", "good-first-issue", "help wa
 # Maps variant → canonical preferred label so repos like Twenty, SigNoz,
 # and Strapi surface issues that would otherwise be filtered out.
 _LABEL_ALIASES: dict[str, str] = {
-    "type: bug": "bug",
-    "issue: bug": "bug",
-    "type: enhancement": "enhancement",
-    "issue: enhancement": "enhancement",
-    "type: feature": "feature",
-    "type: fix": "fix",
-    "type: improvement": "improvement",
-    "type: good first issue": "good first issue",
+    "type:bug": "bug",
+    "issue:bug": "bug",
+    "type:enhancement": "enhancement",
+    "issue:enhancement": "enhancement",
+    "type:feature": "feature",
+    "type:fix": "fix",
+    "type:improvement": "improvement",
+    "type:good first issue": "good first issue",
     "good-first-issue": "good first issue",
     "help-wanted": "help wanted",
-    "kind: bug": "bug",
-    "kind: enhancement": "enhancement",
-    "kind: feature": "feature",
-    "area: bug": "bug",
-    "c: bug": "bug",
-    "c: enhancement": "enhancement",
-    "c: feature": "feature",
-    "bug: confirmed": "bug",
+    "kind:bug": "bug",
+    "kind:enhancement": "enhancement",
+    "kind:feature": "feature",
+    "area:bug": "bug",
+    "c:bug": "bug",
+    "c:enhancement": "enhancement",
+    "c:feature": "feature",
+    "bug:confirmed": "bug",
     "confirmed": "bug",
 }
+
+
+def _label_name(label: Any) -> str:
+    name = label.get("name") if isinstance(label, dict) else label
+    return name if isinstance(name, str) else ""
+
+
+def _normalize_label(name: str) -> str:
+    return re.sub(r"\s*:\s*", ":", name.strip().lower())
+
 
 _BOUNTY_LABELS = frozenset(
     {
@@ -191,7 +201,7 @@ def has_good_issue_label(item: dict[str, Any]) -> bool:
     preferred = {label.lower() for label in (prefs.get("labels") or [])}
     if not preferred:
         preferred = set(_GOOD_ISSUE_LABELS)
-    labels = [label["name"].lower() for label in item.get("labels", [])]
+    labels = [_normalize_label(_label_name(label)) for label in item.get("labels", [])]
     canonical = {_LABEL_ALIASES.get(lb, lb) for lb in labels}
     return bool(preferred & canonical)
 
@@ -250,7 +260,7 @@ def matches_label_preference(issue: dict[str, Any], prefs: dict[str, Any] | None
     preferred = {label.lower() for label in (prefs.get("labels") or [])}
     if not preferred:
         return True
-    issue_labels = {label.lower() for label in (issue.get("labels") or [])}
+    issue_labels = {_normalize_label(_label_name(label)) for label in (issue.get("labels") or [])}
     canonical = {_LABEL_ALIASES.get(lb, lb) for lb in issue_labels}
     return bool(preferred & canonical)
 

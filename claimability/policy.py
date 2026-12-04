@@ -36,14 +36,14 @@ MAINTAINER_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 ELIGIBLE_LABELS = frozenset({"good first issue", "help wanted", "bug"})
 LABEL_ALIASES = {
     "good-first-issue": "good first issue",
-    "type: good first issue": "good first issue",
+    "type:good first issue": "good first issue",
     "help-wanted": "help wanted",
-    "type: bug": "bug",
-    "issue: bug": "bug",
-    "kind: bug": "bug",
-    "area: bug": "bug",
-    "c: bug": "bug",
-    "bug: confirmed": "bug",
+    "type:bug": "bug",
+    "issue:bug": "bug",
+    "kind:bug": "bug",
+    "area:bug": "bug",
+    "c:bug": "bug",
+    "bug:confirmed": "bug",
     "confirmed": "bug",
 }
 WORK_LABELS = frozenset({"claimed", "in progress", "assigned", "wip"})
@@ -78,13 +78,22 @@ def body_hash(body: str | None) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _normalize_label_name(name: str) -> str:
+    """Normalize case and spacing around the namespace separator.
+
+    GitHub labels use both ``type: bug`` and ``type:bug``; treat them as the
+    same label so eligibility does not depend on whitespace style.
+    """
+    return re.sub(r"\s*:\s*", ":", name.strip().lower())
+
+
 def canonical_labels(labels: list[Any]) -> list[str]:
     names: list[str] = []
     for label in labels or []:
         name = label.get("name") if isinstance(label, dict) else label
         if not isinstance(name, str):
             continue
-        lowered = name.strip().lower()
+        lowered = _normalize_label_name(name)
         resolved = LABEL_ALIASES.get(lowered, lowered)
         if resolved not in names:
             names.append(resolved)
