@@ -89,7 +89,7 @@ Defined in `daemon/target_filters.py`. Applied to both polled issues and webhook
 - `ML4SCI`: `{}` — no include gate.
 - `numfocus`: broad scientific/numerical Python includes; excludes `conference`, `diversity`, `fundraising`, `grant proposal`, `jobs board`, `website`.
 - `OpenMS`: includes algorithmic/ML terms; excludes `bioinformatics`, `proteomics`, `metabolomics`, `pathway analysis`.
-- `OWASP`: includes security/scanner/auth/dependency/API/Python terms.
+- `OWASP`: no keyword gate — the org itself is dedicated to application security, and the eligible-label plus claimability rules already gate relevance. An include list here was dropping clean `bug` issues in projects such as Nest (e.g. a Django timezone bug) that did not mention a listed security term.
 - `sugarlabs`: includes Sugar/activity/education/children/Python/GTK/game terms.
 
 Coverage check already done: `blender`, `numfocus`, `pyOpenSci` have **0** fresh issues on GitHub; `deepchem` 2, `ML4SCI` 2, `OpenMS` 9, but no fresh `good first issue`/`help wanted` labels. `OWASP` and `sugarlabs` are the orgs actually producing feed items. This is a supply problem, not a filter bug. If broader sourcing is wanted, relax label requirements or widen the discovery window for org targets.

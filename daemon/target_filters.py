@@ -105,21 +105,11 @@ TARGET_FILTERS: dict[str, FilterRule] = {
             "pathway analysis",
         ),
     },
-    "OWASP": {
-        "include": (
-            "security",
-            "vulnerability",
-            "scanner",
-            "authentication",
-            "authorization",
-            "sast",
-            "dast",
-            "dependency",
-            "web application",
-            "api",
-            "python",
-        ),
-    },
+    # The org itself is dedicated to application security, so no keyword gate
+    # here. The previous include list dropped clean `bug` issues in OWASP
+    # projects such as Nest (for example a Django timezone bug) just because
+    # the text did not mention one of the listed security terms.
+    "OWASP": {},
     "sugarlabs": {
         "include": (
             "sugar",

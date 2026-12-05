@@ -29,6 +29,20 @@ def test_ml4sci_org_has_no_keyword_gate():
     assert passes_target_filter(_issue("Benchmark physics simulation dataset loader"), "ML4SCI")
 
 
+def test_owasp_org_has_no_keyword_gate():
+    # A clean bug in an OWASP project is relevant even when its text does not
+    # mention security, vulnerability, scanner, auth, API or Python.
+    assert passes_target_filter(
+        _issue(
+            "mentorship_sync_module_issues: timezone.utc AttributeError and duplicate module processing",
+            "django.utils.timezone.utc was removed in Django 5.0, so this throws an AttributeError.",
+            ["bug"],
+        ),
+        "OWASP",
+    )
+    assert passes_target_filter(_issue("Long issue titles overflow their cards on the Contribute page"), "OWASP")
+
+
 def test_numfocus_keeps_numerical_python_but_drops_foundation_noise():
     assert passes_target_filter(_issue("Improve numpy array broadcasting"), "numfocus")
     assert not passes_target_filter(_issue("DISC conference website updates"), "numfocus")
