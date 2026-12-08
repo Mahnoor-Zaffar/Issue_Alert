@@ -862,6 +862,15 @@ async def run() -> None:
         "sugarlabs",
         "temporalio",
         "GenAI-Security-Project",
+        # GSoC 2026 orgs with fast maintainer response and recent merges.
+        "ohcnetwork/care_fe",
+        "meshery/meshery",
+        "webpack/webpack",
+        "internetarchive/openlibrary",
+        "laurent22/joplin",
+        "google-gemini/gemini-cli",
+        "CircuitVerse/CircuitVerse",
+        "sympy/sympy",
     ]
     resume_repos = set(priority_repos)
     replace_priority_repos(priority_repos, high_priority=resume_repos)
