@@ -11,34 +11,33 @@ export default function BountyPopup({ issue, onClose, onOpen }) {
     : "Bounty";
 
   return (
-    <div className="w-[360px] rounded-2xl border border-success/40 bg-surface-1/90 backdrop-blur-md shadow-pop overflow-hidden rise-in">
-      <div className="bg-success/12 px-4 py-2.5 flex items-center justify-between border-b border-success/20">
-        <span className="text-[12px] font-bold text-success tracking-wide flex items-center gap-2">
-          <span className="w-[18px] h-[18px] rounded-md bg-success/20 text-white flex items-center justify-center text-[10px]">$</span>
-          New Bounty Issue — {amount}
+    <div className="w-[340px] rounded-lg border border-hairline bg-surface-1 shadow-pop overflow-hidden rise-in">
+      <div className="px-4 pt-3 flex items-center justify-between gap-3">
+        <span className="text-[11px] text-success tracking-wide">
+          New bounty · {amount}
         </span>
         <button
           onClick={onClose}
-          className="panel-close shrink-0 !w-[22px] !h-[22px] text-success border-success/20 hover:bg-success/15 hover:text-success"
+          className="panel-close -mr-1.5 -mt-0.5"
         >
           ✕
         </button>
       </div>
-      <div className="px-4 py-3">
-        <div className="text-[11px] text-ink-muted mb-1">{issue.repo_full_name}</div>
-        <div className="text-[13px] font-semibold text-ink leading-snug line-clamp-2 mb-3">
+      <div className="px-4 pb-3.5">
+        <div className="text-[11px] text-ink-tertiary mb-1">{issue.repo_full_name}</div>
+        <div className="text-[13px] font-medium text-ink leading-snug line-clamp-2 mb-3">
           {issue.title}
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={onOpen}
-            className="flex-1 text-xs font-semibold px-[12px] py-[7px] rounded-lg bg-success text-white hover:bg-success/80 transition-colors border-none cursor-pointer"
+            className="btn-solid flex-1 text-xs px-3 py-[6px] rounded-md"
           >
-            Open Issue
+            Open issue
           </button>
           <button
             onClick={onClose}
-            className="text-xs font-medium px-[12px] py-[7px] rounded-lg bg-surface-1 text-ink-muted border border-hairline hover:text-ink transition-colors cursor-pointer"
+            className="btn-quiet text-xs px-3 py-[6px] rounded-md"
           >
             Dismiss
           </button>

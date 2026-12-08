@@ -3,8 +3,8 @@ import { reTriage, openPR, fetchPRDetails, setClaimed, verifyEligibility, fetchC
 
 function Section({ title, children }) {
   return (
-    <div className="mb-4 last:mb-0">
-      <h3 className="text-[10px] font-semibold uppercase tracking-[0.12em] text-primary-hover mb-2 pb-1.5 border-b border-hairline">
+    <div className="mb-5 last:mb-0">
+      <h3 className="text-[10.5px] font-medium uppercase tracking-[0.1em] text-ink-tertiary mb-2 pb-1.5 border-b border-hairline">
         {title}
       </h3>
       {children}
@@ -168,8 +168,8 @@ export default function TriagePanel({ issue, onClose, showToast }) {
 
   return (
     <>
-      <div className="fixed inset-0 bg-black/60 z-50" onClick={onClose} />
-      <div className="fixed top-0 right-0 w-[540px] max-w-[92vw] h-full bg-surface-1 border-l border-hairline z-50 flex flex-col shadow-2xl panel-in">
+      <div className="fixed inset-0 bg-black/50 z-50" onClick={onClose} />
+      <div className="fixed top-0 right-0 w-[540px] max-w-[92vw] h-full bg-surface-1 border-l border-hairline z-50 flex flex-col shadow-pop panel-in">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-hairline shrink-0">
           <div className="min-w-0">
@@ -195,7 +195,7 @@ export default function TriagePanel({ issue, onClose, showToast }) {
                     onClick={handleVerifyNow}
                     disabled={verifying || !eligibility.verify_now_enabled}
                     title={eligibility.verify_now_disabled_reason || "Run a fresh verification"}
-                    className="text-xs font-medium px-[10px] py-[4px] rounded-md bg-surface-1 text-ink border border-hairline hover:bg-surface-3 transition-colors cursor-pointer disabled:opacity-40"
+                    className="btn-quiet text-xs px-[10px] py-[4px] rounded-md disabled:opacity-40"
                   >
                     {verifying ? "Verifying…" : "Verify now"}
                   </button>
@@ -249,18 +249,18 @@ export default function TriagePanel({ issue, onClose, showToast }) {
 
           {claimComment && (
             <Section title="Claim comment">
-              <div className="bg-success/5 border border-success/20 rounded-md p-3">
-                <p className="text-[13px] text-ink-muted leading-relaxed mb-2">{claimComment}</p>
+              <div className="bg-surface-2 border border-hairline rounded-md p-3">
+                <p className="text-[13px] text-ink-muted leading-relaxed mb-2.5">{claimComment}</p>
                 <div className="flex gap-2 flex-wrap">
                   <button
                     onClick={handleCopy}
-                    className="text-xs font-medium px-[10px] py-[4px] rounded-lg bg-primary text-white hover:bg-primary-hover transition-colors cursor-pointer border-none"
+                    className="btn-solid text-xs px-[10px] py-[5px] rounded-md"
                   >
                     {copied ? "Copied" : "Copy"}
                   </button>
                   <button
                     onClick={handleCopyAndOpen}
-                    className="text-xs font-medium px-[10px] py-[4px] rounded-lg bg-primary text-white hover:bg-primary-hover transition-colors cursor-pointer border-none"
+                    className="btn-quiet text-xs px-[10px] py-[5px] rounded-md"
                   >
                     Copy &amp; Open
                   </button>
@@ -282,7 +282,7 @@ export default function TriagePanel({ issue, onClose, showToast }) {
                 <button
                   onClick={handleLoadPRDetails}
                   disabled={prLoading || prDetails}
-                  className="block mt-2 text-xs font-medium px-[10px] py-[4px] rounded-md bg-surface-1 text-ink border border-hairline hover:bg-surface-3 transition-colors cursor-pointer disabled:opacity-40"
+                  className="btn-quiet block mt-2 text-xs px-[10px] py-[4px] rounded-md disabled:opacity-40"
                 >
                   {prLoading ? "Loading…" : prDetails ? "Loaded" : "Show Details"}
                 </button>
@@ -334,7 +334,7 @@ export default function TriagePanel({ issue, onClose, showToast }) {
               <button
                 onClick={handleOpenPR}
                 disabled={prOpening}
-                className="text-xs font-semibold px-[12px] py-[7px] rounded-lg bg-success text-white hover:bg-success/90 transition-colors cursor-pointer border-none disabled:opacity-40"
+                className="btn-solid text-xs px-[12px] py-[7px] rounded-md"
               >
                 {prOpening ? "Opening…" : "Open Draft PR"}
               </button>
@@ -342,18 +342,18 @@ export default function TriagePanel({ issue, onClose, showToast }) {
             <button
               onClick={handleClaimToggle}
               disabled={claiming}
-              className={`text-xs font-medium px-[12px] py-[7px] rounded-lg transition-colors cursor-pointer border-none disabled:opacity-40 ${
+              className={`text-xs px-[12px] py-[7px] rounded-md transition-colors cursor-pointer disabled:opacity-40 ${
                 issue.claimed
-                  ? "bg-warning/15 text-warning"
-                  : "bg-primary text-white hover:bg-primary-hover"
+                  ? "bg-surface-2 text-warning border border-hairline"
+                  : "btn-solid"
               }`}
             >
-              {claiming ? "..." : issue.claimed ? "✓ Claimed" : "Claim Issue"}
+              {claiming ? "…" : issue.claimed ? "Claimed" : "Claim issue"}
             </button>
             <button
               onClick={handleReTriage}
               disabled={retriaging}
-              className="text-xs font-medium px-[12px] py-[7px] rounded-lg bg-surface-1 text-ink border border-hairline hover:bg-surface-2 transition-colors cursor-pointer disabled:opacity-40"
+              className="btn-quiet text-xs px-[12px] py-[7px] rounded-md disabled:opacity-40"
             >
               {retriaging ? "Re-triaging…" : "Re-triage"}
             </button>

@@ -1,34 +1,34 @@
 @import "tailwindcss";
 
 @theme {
-  --color-canvas: #07090b;
-  --color-surface-1: #0c0f12;
-  --color-surface-2: #11151a;
-  --color-surface-3: #171c22;
-  --color-ink: #e7ebef;
-  --color-ink-muted: #aab4bd;
-  --color-ink-subtle: #6f7a85;
-  --color-ink-tertiary: #4c565f;
-  --color-primary: #4fe3a1;
-  --color-primary-hover: #74eeba;
-  --color-primary-focus: #35d18e;
-  --color-hairline: #1b2127;
-  --color-hairline-strong: #272e36;
-  --color-success: #39d98a;
-  --color-warning: #eab308;
-  --color-error: #f87171;
+  --color-canvas: #0e1011;
+  --color-surface-1: #141618;
+  --color-surface-2: #1a1d1f;
+  --color-surface-3: #23272a;
+  --color-ink: #e9e7e3;
+  --color-ink-muted: #a3a8ac;
+  --color-ink-subtle: #767c82;
+  --color-ink-tertiary: #4e545a;
+  --color-primary: #a6c0b2;
+  --color-primary-hover: #bdD6c8;
+  --color-primary-focus: #8fae9e;
+  --color-hairline: #22262a;
+  --color-hairline-strong: #31363b;
+  --color-success: #93c4a4;
+  --color-warning: #c9ab74;
+  --color-error: #cf9a9a;
 
   --font-sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
   --radius-xs: 5px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
 
-  --shadow-card: 0 1px 0 0 rgb(255 255 255 / 0.02) inset, 0 8px 24px -16px rgb(0 0 0 / 0.7);
-  --shadow-pop: 0 1px 0 0 rgb(255 255 255 / 0.03) inset, 0 24px 60px -20px rgb(0 0 0 / 0.8);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-pop: 0 18px 50px -18px rgb(0 0 0 / 0.8);
 }
 
 html {
@@ -38,15 +38,11 @@ html {
 body {
   font-family: var(--font-sans);
   background-color: var(--color-canvas);
-  background-image:
-    radial-gradient(900px 480px at 12% -8%, rgb(79 227 161 / 0.06), transparent 60%),
-    radial-gradient(760px 420px at 100% 0%, rgb(79 227 161 / 0.04), transparent 55%),
-    linear-gradient(180deg, #0a0d11 0%, var(--color-canvas) 40%);
+  background-image: linear-gradient(180deg, #101314 0%, var(--color-canvas) 220px);
   background-attachment: fixed;
   color: var(--color-ink);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  font-feature-settings: "cv02", "cv03", "cv04";
 }
 
 * {
@@ -55,8 +51,8 @@ body {
 }
 
 ::selection {
-  background: rgb(79 227 161 / 0.24);
-  color: #eafff6;
+  background: rgb(166 192 178 / 0.22);
+  color: var(--color-ink);
 }
 
 ::-webkit-scrollbar {
@@ -77,68 +73,109 @@ body {
   border-radius: var(--radius-xs);
 }
 
-@keyframes rise {
-  from { opacity: 0; transform: translateY(10px) scale(0.99); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes paneIn {
-  from { opacity: 0; transform: translateX(24px); }
+  from { opacity: 0; transform: translateX(20px); }
   to { opacity: 1; transform: translateX(0); }
 }
 
 @keyframes pulseDot {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.55; transform: scale(0.82); }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
 }
 
 .rise-in {
-  animation: fadeUp 0.45s cubic-bezier(0.2, 0.75, 0.4, 1) both;
+  animation: fadeUp 0.3s ease both;
 }
 
 .panel-in {
-  animation: paneIn 0.3s cubic-bezier(0.2, 0.75, 0.4, 1) both;
+  animation: paneIn 0.22s ease both;
 }
 
 .live-dot {
-  animation: pulseDot 1.6s ease-in-out infinite;
+  animation: pulseDot 2.4s ease-in-out infinite;
 }
 
 .tabular {
   font-variant-numeric: tabular-nums;
 }
 
+/* Quiet, solid primary action */
+.btn-solid {
+  background-color: var(--color-ink);
+  color: #101314;
+  border: 1px solid transparent;
+  font-weight: 500;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+  cursor: pointer;
+}
+.btn-solid:hover {
+  background-color: #ffffff;
+}
+.btn-solid:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Quiet secondary action */
+.btn-quiet {
+  background-color: transparent;
+  color: var(--color-ink-muted);
+  border: 1px solid var(--color-hairline);
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+  cursor: pointer;
+}
+.btn-quiet:hover {
+  color: var(--color-ink);
+  border-color: var(--color-hairline-strong);
+  background-color: var(--color-surface-2);
+}
+.btn-quiet:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .select-mini {
-  background-color: var(--color-canvas);
+  background-color: transparent;
   border: 1px solid var(--color-hairline);
   border-radius: var(--radius-sm);
-  padding: 7px 28px 7px 10px;
+  padding: 6px 26px 6px 10px;
   font-size: 12px;
-  color: var(--color-ink);
+  color: var(--color-ink-muted);
   outline: none;
   cursor: pointer;
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%236f7a85' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23767c82' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 9px center;
-  transition: border-color 0.15s ease;
+  transition: border-color 0.15s ease, color 0.15s ease;
 }
 .select-mini:hover {
   border-color: var(--color-hairline-strong);
+  color: var(--color-ink);
 }
 .select-mini:focus {
   border-color: var(--color-primary-focus);
-  border-radius: var(--radius-xs);
 }
 
 .toolbar-btn {
   font-size: 12px;
   font-weight: 500;
-  padding: 7px 10px;
+  padding: 6px 10px;
   border-radius: var(--radius-sm);
-  background-color: var(--color-canvas);
-  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+  background-color: transparent;
+  color: var(--color-ink-muted);
+  border: 1px solid transparent;
+  transition: color 0.15s ease, background-color 0.15s ease;
   cursor: pointer;
+}
+.toolbar-btn:hover {
+  color: var(--color-ink);
+  background-color: var(--color-surface-2);
 }
 
 .panel-close {
@@ -148,15 +185,23 @@ body {
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-hairline);
+  border: 1px solid transparent;
   color: var(--color-ink-tertiary);
   background-color: transparent;
   cursor: pointer;
-  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+  transition: color 0.15s ease, background-color 0.15s ease;
 }
 .panel-close:hover {
   color: var(--color-ink);
   background-color: var(--color-surface-2);
+}
+
+/* Hide the native disclosure marker on <details> summaries */
+details > summary {
+  list-style: none;
+}
+details > summary::-webkit-details-marker {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

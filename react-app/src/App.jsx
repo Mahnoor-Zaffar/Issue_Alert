@@ -48,24 +48,6 @@ const SORT_OPTIONS = [
   { value: "saved", label: "Similar to Saved" },
 ];
 
-function playPriorityChime() {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(523.25, ctx.currentTime); // C5
-    osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.1); // E5
-    osc.frequency.setValueAtTime(783.99, ctx.currentTime + 0.2); // G5
-    gain.gain.setValueAtTime(0.15, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.5);
-    osc.start(ctx.currentTime);
-    osc.stop(ctx.currentTime + 0.5);
-  } catch {}
-}
-
 function readFilters() {
   const p = new URLSearchParams(location.search);
   return {
@@ -127,17 +109,15 @@ function ToggleChip({ checked, onChange, label, live = false }) {
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className={`cursor-pointer select-none shrink-0 inline-flex items-center gap-[6px] text-xs font-medium px-2.5 py-[7px] rounded-xl border transition-colors ${
+      className={`cursor-pointer select-none shrink-0 inline-flex items-center gap-[6px] text-xs px-2.5 py-[6px] rounded-md border transition-colors ${
         checked
-          ? live
-            ? "text-success border-success/40 bg-success/10"
-            : "text-primary border-primary/40 bg-primary/10"
-          : "text-ink-muted border-hairline hover:text-ink hover:border-hairline-strong"
+          ? "text-ink border-hairline-strong bg-surface-2"
+          : "text-ink-subtle border-transparent hover:text-ink hover:bg-surface-2"
       }`}
     >
       <span
-        className={`w-[6px] h-[6px] rounded-full transition-colors ${
-          live ? (checked ? "bg-success live-dot" : "bg-ink-tertiary") : checked ? "bg-primary" : "bg-ink-tertiary"
+        className={`w-[5px] h-[5px] rounded-full transition-colors ${
+          checked ? (live ? "bg-success live-dot" : "bg-primary") : "bg-ink-tertiary"
         }`}
       />
       {label}
@@ -180,6 +160,7 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [bountyPopups, setBountyPopups] = useState([]);
   const [selectMode, setSelectMode] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [savedSearches, setSavedSearches] = useState(() => {
     try { return JSON.parse(localStorage.getItem("savedSearches") || "[]"); } catch { return []; }
   });
@@ -367,17 +348,15 @@ export default function App() {
       knownIds.current.add(updated.id);
 
       if (isNew && updated.is_priority) {
-        playPriorityChime();
-        showToast(`🔔 New priority: ${updated.title.slice(0, 60)}`, "info");
-        sendDesktopNotif("🔔 New Priority Issue", `${updated.repo_full_name} — ${updated.title.slice(0, 80)}`, window.location.origin);
+        showToast(`New in ${updated.repo_full_name}: ${updated.title.slice(0, 60)}`, "info");
+        sendDesktopNotif("New priority issue", `${updated.repo_full_name} — ${updated.title.slice(0, 80)}`, window.location.origin);
       }
 
       if (isNew && updated.is_bounty) {
         const id = Date.now();
         setBountyPopups((prev) => [...prev, { id, issue: updated }]);
-        playPriorityChime();
         sendDesktopNotif(
-          `💰 New Bounty Issue${updated.bounty_amount ? ` — $${updated.bounty_amount.toLocaleString()}` : ""}`,
+          `New bounty issue${updated.bounty_amount ? ` — $${updated.bounty_amount.toLocaleString()}` : ""}`,
           `${updated.repo_full_name} — ${updated.title.slice(0, 80)}`,
           updated.html_url
         );
@@ -543,6 +522,11 @@ export default function App() {
   const displayPriority = sortIssuesWithSaved(filterBySearch(priorityIssues), sortBy);
   const displayIssues = sortIssuesWithSaved(filterBySearch(issues), sortBy);
 
+  const activeFilterCount = [
+    filterLang, filterStatus, filterDiff, filterLabel,
+    filterSaved, filterPriority, filterClaimed, filterBounty,
+  ].filter(Boolean).length;
+
   return (
     <div className="flex min-h-screen">
       <Sidebar
@@ -554,290 +538,222 @@ export default function App() {
         showToast={showToast}
       />
 
-      <main className="flex-1 min-w-0 px-10 py-10 max-w-[920px]">
-        <header className="mb-8 rise-in">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary-hover mb-2">
-            Signal · Live Watch
-          </p>
-          <h1 className="text-[28px] font-semibold tracking-[-0.03em] leading-none">
-            Issue Feed
-          </h1>
-          <p className="text-[13px] text-ink-subtle mt-2.5">
-            Unclaimed issues from 50+ star repos (last 24 hours), surfaced in real time.
-          </p>
-        </header>
+      <main className="flex-1 min-w-0 px-8 py-10">
+        <div className="mx-auto max-w-[820px]">
+          <header className="mb-7">
+            <div className="flex items-baseline justify-between gap-4">
+              <h1 className="text-[22px] font-semibold tracking-[-0.02em]">Issues</h1>
+              <span className="inline-flex items-center gap-2 text-[12px] text-ink-subtle">
+                <span className={`w-[6px] h-[6px] rounded-full ${connected ? "bg-success live-dot" : "bg-error"}`} />
+                {connected ? "Live" : "Offline"}
+              </span>
+            </div>
+            <p className="text-[13px] text-ink-subtle mt-1">
+              Unclaimed issues from tracked repos, last 24 hours.
+            </p>
+          </header>
 
-        <div className="mb-7 flex flex-wrap gap-2 items-center rounded-2xl border border-hairline bg-surface-1/70 p-3 shadow-card rise-in" style={{ animationDelay: "0.05s" }}>
-          <div className="relative flex-1 min-w-[160px] max-w-[240px]">
-            <svg className="absolute left-[8px] top-1/2 -translate-y-1/2 w-[14px] h-[14px] text-ink-tertiary pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-              <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" strokeLinecap="round" />
-            </svg>
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search issues..."
-              className="w-full bg-canvas border border-hairline rounded-xl pl-[30px] pr-[12px] py-[8px] text-[13px] text-ink outline-none focus:border-primary-focus/40 placeholder:text-ink-tertiary"
-            />
+          {/* Toolbar */}
+          <div className="mb-6">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-[14px] h-[14px] text-ink-tertiary pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                  <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" strokeLinecap="round" />
+                </svg>
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search issues…"
+                  className="w-full bg-surface-1 border border-hairline rounded-md pl-8 pr-3 py-[8px] text-[13px] text-ink outline-none focus:border-hairline-strong placeholder:text-ink-tertiary transition-colors"
+                />
+              </div>
+
+              <button
+                onClick={() => setFiltersOpen((v) => !v)}
+                className={`toolbar-btn border shrink-0 ${filtersOpen || activeFilterCount ? "border-hairline-strong text-ink bg-surface-2" : "border-hairline"}`}
+              >
+                Filters{activeFilterCount ? ` · ${activeFilterCount}` : ""}
+              </button>
+
+              <details className="relative shrink-0">
+                <summary className="toolbar-btn border border-hairline select-none">More</summary>
+                <div className="absolute right-0 top-[calc(100%+6px)] z-40 w-[200px] rounded-lg border border-hairline bg-surface-1 p-1 shadow-pop">
+                  <MenuItem onClick={requestNotifPerm}>
+                    {desktopNotif ? "Notifications on" : "Enable notifications"}
+                  </MenuItem>
+                  <MenuItem onClick={() => { setSelectMode((v) => !v); setSelectedIds(new Set()); }}>
+                    {selectMode ? "Exit select mode" : "Select issues"}
+                  </MenuItem>
+                  <MenuItem onClick={handleSaveSearch}>Save current view</MenuItem>
+                  <MenuItem onClick={handleExportMarkdown}>Export saved</MenuItem>
+                  <MenuItem onClick={() => {
+                    const pool = [...displayIssues, ...displayPriority];
+                    if (!pool.length) { showToast("No issues to pick from", "error"); return; }
+                    const pick = pool[Math.floor(Math.random() * pool.length)];
+                    window.open(pick.html_url, "_blank");
+                  }}>Random issue</MenuItem>
+                  <MenuItem onClick={async () => {
+                    try {
+                      const d = await fetchResume(7);
+                      setResumeMd(d.markdown || "");
+                      setShowResume(true);
+                      navigator.clipboard.writeText(d.markdown || "").then(() => showToast("Resume copied", "success"));
+                    } catch { showToast("Failed to generate resume", "error"); }
+                  }}>Generate resume</MenuItem>
+                </div>
+              </details>
+            </div>
+
+            {filtersOpen && (
+              <div className="mt-3 rounded-lg border border-hairline bg-surface-1/60 p-3">
+                <div className="flex flex-wrap gap-2">
+                  <select value={filterLang} onChange={(e) => setFilterLang(e.target.value)} className="select-mini">
+                    {LANG_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                  <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="select-mini">
+                    {STATUS_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                  <select value={filterDiff} onChange={(e) => setFilterDiff(e.target.value)} className="select-mini">
+                    {DIFFICULTY_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                  <select value={filterLabel} onChange={(e) => setFilterLabel(e.target.value)} className="select-mini">
+                    {LABEL_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                  <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="select-mini">
+                    {SORT_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-1">
+                  <ToggleChip checked={filterSaved} onChange={setFilterSaved} label="Saved" />
+                  <ToggleChip checked={filterPriority} onChange={setFilterPriority} label="Priority" />
+                  <ToggleChip checked={filterClaimed} onChange={setFilterClaimed} label="Claimed" />
+                  <ToggleChip checked={filterBounty} onChange={setFilterBounty} label="Bounty" />
+                  <ToggleChip checked={autoRefresh} onChange={setAutoRefresh} label="Live" live />
+                  {savedSearches.length > 0 && (
+                    <select
+                      onChange={(e) => {
+                        const idx = parseInt(e.target.value);
+                        if (idx >= 0) handleLoadSearch(savedSearches[idx]);
+                      }}
+                      defaultValue=""
+                      className="select-mini ml-auto"
+                    >
+                      <option value="" disabled>Load preset</option>
+                      {savedSearches.map((s, i) => (
+                        <option key={i} value={i}>{s.name}</option>
+                      ))}
+                    </select>
+                  )}
+                  {selectMode && selectedIds.size > 0 && (
+                    <button onClick={handleBatchTriage} className="btn-solid text-xs px-2.5 py-[6px] rounded-md ml-auto">
+                      Triage {selectedIds.size}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
-          <select
-            value={filterLang}
-            onChange={(e) => setFilterLang(e.target.value)}
-            className="select-mini"
-          >
-            {LANG_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
-
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="select-mini"
-          >
-            {STATUS_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
-
-          <select
-            value={filterDiff}
-            onChange={(e) => setFilterDiff(e.target.value)}
-            className="select-mini"
-          >
-            {DIFFICULTY_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
-
-          <select
-            value={filterLabel}
-            onChange={(e) => setFilterLabel(e.target.value)}
-            className="select-mini"
-          >
-            {LABEL_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
-
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-            className="select-mini"
-          >
-            {SORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
-
-          <span className="w-px h-6 bg-hairline shrink-0" />
-
-          <ToggleChip checked={filterSaved} onChange={setFilterSaved} label="Saved" />
-          <ToggleChip checked={filterPriority} onChange={setFilterPriority} label="Priority" />
-          <ToggleChip checked={filterClaimed} onChange={setFilterClaimed} label="Claimed" />
-          <ToggleChip checked={filterBounty} onChange={setFilterBounty} label="Bounty" />
-          <ToggleChip checked={autoRefresh} onChange={setAutoRefresh} label="Live" live />
-
-          <span className="w-px h-6 bg-hairline shrink-0" />
-
-          <button
-            onClick={requestNotifPerm}
-            className={`toolbar-btn ${
-              desktopNotif ? "text-primary border-primary/30 bg-primary/8" : "text-ink-muted border-hairline hover:text-ink hover:border-hairline-strong"
-            }`}
-            title={desktopNotif ? "Notifications enabled" : "Enable desktop notifications"}
-          >
-            {desktopNotif ? "🔔 On" : "🔕 Off"}
-          </button>
-
-          <button
-            onClick={() => { setSelectMode((v) => !v); setSelectedIds(new Set()); }}
-            className={`toolbar-btn ${
-              selectMode
-                ? "text-primary border-primary/30 bg-primary/8"
-                : "text-ink-muted border-hairline hover:text-ink hover:border-hairline-strong"
-            }`}
-          >
-            {selectMode ? "✕ Cancel" : "☐ Select"}
-          </button>
-
-          {selectMode && selectedIds.size > 0 && (
-            <button
-              onClick={handleBatchTriage}
-              className="toolbar-btn text-white bg-primary/90 border-primary/60 hover:bg-primary"
-            >
-              Triage {selectedIds.size}
-            </button>
-          )}
-
-          {savedSearches.length > 0 && (
-            <select
-              onChange={(e) => {
-                const idx = parseInt(e.target.value);
-                if (idx >= 0) handleLoadSearch(savedSearches[idx]);
-              }}
-              defaultValue=""
-              className="select-mini text-[11px]"
-            >
-              <option value="" disabled>Load preset</option>
-              {savedSearches.map((s, i) => (
-                <option key={i} value={i}>{s.name}</option>
-              ))}
-            </select>
-          )}
-
-          <button
-            onClick={handleSaveSearch}
-            className="toolbar-btn text-ink-muted border-hairline hover:text-ink hover:border-hairline-strong"
-            title="Save current filters as preset"
-          >
-            💾 Save
-          </button>
-
-          <button
-            onClick={handleExportMarkdown}
-            className="toolbar-btn text-ink-muted border-hairline hover:text-ink hover:border-hairline-strong"
-            title="Export bookmarked issues as markdown"
-          >
-            📥 Export
-          </button>
-
-          <button
-            onClick={() => {
-              const pool = [...displayIssues, ...displayPriority];
-              if (!pool.length) { showToast("No issues to pick from", "error"); return; }
-              const pick = pool[Math.floor(Math.random() * pool.length)];
-              window.open(pick.html_url, "_blank");
-            }}
-            className="toolbar-btn text-ink-muted border-hairline hover:text-ink hover:border-hairline-strong"
-            title="Open a random issue in GitHub"
-          >
-            🎲 Random
-          </button>
-          <button
-            onClick={async () => {
-              try {
-                const d = await fetchResume(7);
-                setResumeMd(d.markdown || "");
-                setShowResume(true);
-                navigator.clipboard.writeText(d.markdown || "").then(() => showToast("Resume copied to clipboard!", "success"));
-              } catch { showToast("Failed to generate resume", "error"); }
-            }}
-            className="toolbar-btn text-primary border-primary/20 bg-primary/5 hover:bg-primary/10"
-          >
-            📄 YC Resume
-          </button>
-        </div>
-
-        {topPicks.length > 0 && (
-          <section className="mb-8 rise-in" style={{ animationDelay: "0.04s" }}>
-            <div className="flex items-center justify-between mb-3.5">
-              <h2 className="text-[15px] font-semibold tracking-[-0.01em] flex items-center gap-2">
-                <span className="inline-flex items-center justify-center w-[18px] h-[18px] rounded-md bg-primary/15 text-primary text-[10px]">★</span>
-                Top Picks for You
-              </h2>
-              <span className="text-[11px] text-ink-tertiary">
-                Ranked by repo prestige · label quality · difficulty
-              </span>
-            </div>
-            <div className="flex flex-col gap-3">
-              {topPicks.map((issue) => (
-                <div key={`pick-${issue.id}`} className="rise-in" style={{ animationDelay: "0.08s" }}>
-                  <IssueCard issue={issue} onTriageClick={handleTriageClick} showToast={showToast} onDismiss={handleDismiss} selectMode={false} selected={false} onToggleSelect={() => {}} />
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {displayPriority.length > 0 && (
-          <section className="mb-8 rise-in" style={{ animationDelay: "0.06s" }}>
-            <div className="flex items-center gap-3 mb-3.5">
-              <span className="inline-flex items-center justify-center w-[18px] h-[18px] rounded-md bg-warning/15 text-warning">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.9 6.26 6.6.96-4.75 4.63 1.12 6.55L12 17.43l-5.87 2.97 1.12-6.55L2.5 9.22l6.6-.96L12 2z"/></svg>
-              </span>
-              <h2 className="text-[15px] font-semibold tracking-[-0.01em]">
-                Priority Issues
-              </h2>
-              <span className="text-[11px] text-ink-tertiary ml-auto tabular-nums">
-                {displayPriority.length} issues from tracked repos &amp; orgs
-              </span>
-            </div>
-            <div className="flex flex-col gap-3">
-              {displayPriority.map((issue) => (
-                <div key={issue.id} className="rise-in" style={{ animationDelay: "0.08s" }}>
-                  <IssueCard issue={issue} onTriageClick={handleTriageClick} showToast={showToast} onDismiss={handleDismiss} selectMode={selectMode} selected={selectedIds.has(issue.id)} onToggleSelect={toggleSelect} />
-                </div>
-              ))}
-            </div>
-            <div className={`h-12 w-full flex items-center justify-center gap-3 mt-3 ${priorityFetchingPage ? "opacity-60" : ""}`}>
-              <button
-                onClick={() => setPriorityPage((p) => Math.max(0, p - 1))}
-                disabled={priorityPage === 0 || priorityFetchingPage}
-                className="toolbar-btn text-ink-muted border-hairline hover:text-ink disabled:opacity-40 disabled:hover:text-ink-muted text-xs"
-              >
-                ← Prev
-              </button>
-              <span className="text-[11px] text-ink-tertiary tabular-nums">
-                Page {priorityPage + 1} · {priorityPageIssues.length} shown
-                {priorityFetchingPage && " · loading…"}
-              </span>
-              <button
-                onClick={() => setPriorityPage((p) => p + 1)}
-                disabled={!priorityHasNextPage || priorityFetchingPage}
-                className="toolbar-btn text-ink-muted border-hairline hover:text-ink disabled:opacity-40 disabled:hover:text-ink-muted text-xs"
-              >
-                Next →
-              </button>
-            </div>
-          </section>
-        )}
-
-        <div className="flex items-center justify-between mb-3.5 mt-2">
-          <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink-muted">
-            General Feed
-          </h2>
-          <span className="text-[11px] text-ink-tertiary tabular-nums">
-            {displayIssues.length} issues
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-3">
-          {displayIssues.length === 0 ? (
-            <div className="text-center py-20 text-ink-subtle border border-dashed border-hairline-strong rounded-2xl rise-in">
-              <p className="text-[14px] mb-1">No issues match your filters</p>
-              <span className="text-[12px] text-ink-tertiary">
-                Try adjusting the search or filter criteria.
-              </span>
-            </div>
-          ) : (
-            displayIssues.map((issue, i) => (
-              <div key={issue.id} className="rise-in" style={{ animationDelay: `${Math.min(i * 0.03, 0.24)}s` }}>
-                <IssueCard issue={issue} onTriageClick={handleTriageClick} showToast={showToast} onDismiss={handleDismiss} selectMode={selectMode} selected={selectedIds.has(issue.id)} onToggleSelect={toggleSelect} />
+          {topPicks.length > 0 && (
+            <details className="mb-7 group">
+              <summary className="inline-flex items-center gap-1.5 cursor-pointer text-[13px] font-medium text-ink-muted hover:text-ink transition-colors select-none">
+                <svg width="10" height="10" viewBox="0 0 12 12" className="text-ink-tertiary transition-transform group-open:rotate-90">
+                  <path d="M4 2l4 4-4 4" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                Top picks
+                <span className="text-ink-tertiary font-normal tabular-nums">{topPicks.length}</span>
+              </summary>
+              <div className="mt-3 flex flex-col gap-2">
+                {topPicks.map((issue) => (
+                  <IssueCard key={`pick-${issue.id}`} issue={issue} onTriageClick={handleTriageClick} showToast={showToast} onDismiss={handleDismiss} selectMode={false} selected={false} onToggleSelect={() => {}} />
+                ))}
               </div>
-            ))
+            </details>
           )}
-        </div>
 
-        <div className={`h-16 w-full flex items-center justify-center gap-3 ${generalFetchingPage ? "opacity-60" : ""}`}>
-          <button
-            onClick={() => setGeneralPage((p) => Math.max(0, p - 1))}
-            disabled={generalPage === 0 || generalFetchingPage}
-            className="toolbar-btn text-ink-muted border-hairline hover:text-ink disabled:opacity-40 disabled:hover:text-ink-muted"
-          >
-            ← Prev
-          </button>
-          <span className="text-[12px] text-ink-tertiary tabular-nums">
-            Page {generalPage + 1} · {generalPageIssues.length} shown
-            {generalFetchingPage && " · loading…"}
-          </span>
-          <button
-            onClick={() => setGeneralPage((p) => p + 1)}
-            disabled={!generalHasNextPage || generalFetchingPage}
-            className="toolbar-btn text-ink-muted border-hairline hover:text-ink disabled:opacity-40 disabled:hover:text-ink-muted"
-          >
-            Next →
-          </button>
+          {displayPriority.length > 0 && (
+            <section className="mb-8">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-[13px] font-medium text-ink-muted">Priority</h2>
+                <span className="text-[11px] text-ink-tertiary tabular-nums">{displayPriority.length}</span>
+              </div>
+              <div className="flex flex-col gap-2">
+                {displayPriority.map((issue) => (
+                  <IssueCard key={issue.id} issue={issue} onTriageClick={handleTriageClick} showToast={showToast} onDismiss={handleDismiss} selectMode={selectMode} selected={selectedIds.has(issue.id)} onToggleSelect={toggleSelect} />
+                ))}
+              </div>
+              <div className={`flex items-center justify-center gap-5 py-5 text-[12px] text-ink-tertiary ${priorityFetchingPage ? "opacity-60" : ""}`}>
+                <button
+                  onClick={() => setPriorityPage((p) => Math.max(0, p - 1))}
+                  disabled={priorityPage === 0 || priorityFetchingPage}
+                  className="hover:text-ink disabled:opacity-30 disabled:hover:text-ink-tertiary transition-colors cursor-pointer bg-transparent border-none"
+                >
+                  Previous
+                </button>
+                <span className="tabular-nums">
+                  {priorityPage + 1}{priorityFetchingPage ? " · loading" : ""}
+                </span>
+                <button
+                  onClick={() => setPriorityPage((p) => p + 1)}
+                  disabled={!priorityHasNextPage || priorityFetchingPage}
+                  className="hover:text-ink disabled:opacity-30 disabled:hover:text-ink-tertiary transition-colors cursor-pointer bg-transparent border-none"
+                >
+                  Next
+                </button>
+              </div>
+            </section>
+          )}
+
+          <section>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[13px] font-medium text-ink-muted">General</h2>
+              <span className="text-[11px] text-ink-tertiary tabular-nums">{displayIssues.length}</span>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {displayIssues.length === 0 ? (
+                <div className="text-center py-16 text-ink-subtle border border-dashed border-hairline rounded-lg">
+                  <p className="text-[13px]">No issues match your filters</p>
+                  <span className="text-[12px] text-ink-tertiary">Try adjusting the search or filters.</span>
+                </div>
+              ) : (
+                displayIssues.map((issue) => (
+                  <IssueCard key={issue.id} issue={issue} onTriageClick={handleTriageClick} showToast={showToast} onDismiss={handleDismiss} selectMode={selectMode} selected={selectedIds.has(issue.id)} onToggleSelect={toggleSelect} />
+                ))
+              )}
+            </div>
+
+            <div className={`flex items-center justify-center gap-5 py-6 text-[12px] text-ink-tertiary ${generalFetchingPage ? "opacity-60" : ""}`}>
+              <button
+                onClick={() => setGeneralPage((p) => Math.max(0, p - 1))}
+                disabled={generalPage === 0 || generalFetchingPage}
+                className="hover:text-ink disabled:opacity-30 disabled:hover:text-ink-tertiary transition-colors cursor-pointer bg-transparent border-none"
+              >
+                Previous
+              </button>
+              <span className="tabular-nums">
+                {generalPage + 1}{generalFetchingPage ? " · loading" : ""}
+              </span>
+              <button
+                onClick={() => setGeneralPage((p) => p + 1)}
+                disabled={!generalHasNextPage || generalFetchingPage}
+                className="hover:text-ink disabled:opacity-30 disabled:hover:text-ink-tertiary transition-colors cursor-pointer bg-transparent border-none"
+              >
+                Next
+              </button>
+            </div>
+          </section>
         </div>
       </main>
 
@@ -846,21 +762,21 @@ export default function App() {
       )}
 
       {showResume && (
-        <div className="fixed inset-0 bg-black/60 z-50" onClick={() => setShowResume(false)} />
+        <div className="fixed inset-0 bg-black/50 z-50" onClick={() => setShowResume(false)} />
       )}
       {showResume && (
-        <div className="fixed top-0 right-0 w-[600px] max-w-[90vw] h-full bg-surface-1 border-l border-hairline z-50 flex flex-col shadow-2xl panel-in">
+        <div className="fixed top-0 right-0 w-[600px] max-w-[90vw] h-full bg-surface-1 border-l border-hairline z-50 flex flex-col shadow-pop panel-in">
           <div className="flex items-center justify-between px-5 py-4 border-b border-hairline shrink-0">
-            <h2 className="text-[14px] font-semibold">📄 YC Resume (Last 7 Days)</h2>
+            <h2 className="text-[14px] font-medium">Resume — last 7 days</h2>
             <button onClick={() => setShowResume(false)} className="panel-close">✕</button>
           </div>
           <pre className="flex-1 overflow-y-auto p-5 text-[12px] text-ink-muted leading-relaxed whitespace-pre-wrap font-mono bg-canvas">{resumeMd}</pre>
           <div className="px-5 py-3 border-t border-hairline shrink-0">
             <button
-              onClick={() => { navigator.clipboard.writeText(resumeMd); showToast("Resume copied!", "success"); }}
-              className="text-xs font-medium px-[12px] py-[6px] rounded-lg bg-primary text-white hover:bg-primary-hover transition-colors cursor-pointer border-none"
+              onClick={() => { navigator.clipboard.writeText(resumeMd); showToast("Resume copied", "success"); }}
+              className="btn-solid text-xs px-3 py-[7px] rounded-md"
             >
-              📋 Copy Markdown
+              Copy markdown
             </button>
           </div>
         </div>
@@ -882,5 +798,16 @@ export default function App() {
         ))}
       </div>
     </div>
+  );
+}
+
+function MenuItem({ children, onClick }) {
+  return (
+    <button
+      onClick={onClick}
+      className="w-full text-left text-[12px] text-ink-muted hover:text-ink hover:bg-surface-2 rounded-md px-2.5 py-[6px] transition-colors bg-transparent border-none cursor-pointer"
+    >
+      {children}
+    </button>
   );
 }
