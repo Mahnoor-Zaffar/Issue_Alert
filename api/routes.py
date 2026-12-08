@@ -42,7 +42,6 @@ from db.store import (
     get_stats,
     get_stats_history,
     get_top_picks,
-    get_triage_candidates,
     has_posted_review,
     list_issues,
     list_open_prs,
@@ -78,10 +77,6 @@ class FlagBody(BaseModel):
 
 class RepoBody(BaseModel):
     full_name: str
-
-
-class TriageQueueBody(BaseModel):
-    limit: int = 10
 
 
 class VerifyBody(BaseModel):
@@ -262,9 +257,6 @@ async def api_bookmark_issue(issue_id: int, body: FlagBody):
     if not issue:
         raise HTTPException(status_code=404, detail="Issue not found")
     set_issue_flag(issue_id, "bookmarked", body.value)
-    if body.value and issue.get("status") != "complete":
-        enqueue_triage(issue_id, report_requested=True)
-        request_poll()
     return get_issue(issue_id)
 
 
@@ -400,18 +392,6 @@ async def api_batch_triage(body: dict):
     if queued:
         request_poll()
     return {"status": "queued", "queued": queued, "message": f"{queued} issue(s) queued for triage"}
-
-
-@router.post("/api/issues/queue-pending-triage")
-async def api_queue_pending_triage(body: TriageQueueBody | None = None):
-    """Queue the highest-scoring pending issues for triage (capped per call)."""
-    limit = max(1, min(body.limit if body else 10, 50))
-    ids = get_triage_candidates(limit)
-    for issue_id in ids:
-        enqueue_triage(issue_id, report_requested=True)
-    if ids:
-        request_poll()
-    return {"status": "queued", "queued": len(ids), "ids": ids}
 
 
 @router.post("/api/issues/{issue_id}/triage")

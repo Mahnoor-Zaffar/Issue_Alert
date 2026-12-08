@@ -28,7 +28,6 @@ from db.store import (
     count_auto_reviews_today,
     delete_pull,
     dequeue_triage,
-    enqueue_triage,
     fetch_pending_webhooks,
     get_eligibility,
     get_errored_issues_for_retry,
@@ -41,7 +40,6 @@ from db.store import (
     get_priority_repos,
     get_prs_pending_checks,
     get_pulls_needing_review,
-    get_triage_candidates,
     has_notification_for_state,
     increment_retry_count,
     init_db,
@@ -567,19 +565,6 @@ async def process_triage_queue(triage_engine: TriageEngine) -> int:
         return sum(1 for r in results if r)
 
 
-def _auto_queue_triage() -> int:
-    """Optionally enqueue a capped number of pending issues each cycle."""
-    limit = settings.auto_triage_per_cycle
-    if limit <= 0:
-        return 0
-    ids = get_triage_candidates(limit)
-    for issue_id in ids:
-        enqueue_triage(issue_id)
-    if ids:
-        logger.info("Auto-queued %d issue(s) for triage", len(ids))
-    return len(ids)
-
-
 async def triage_queue_worker(triage_engine: TriageEngine) -> None:
     """Continuously drain the triage queue so clicks are processed immediately."""
     while True:
@@ -691,7 +676,6 @@ async def poll_cycle(
         f"total on GitHub: {total_count}" if total_count else "search skipped",
     )
 
-    _auto_queue_triage()
     record_daily_stats()
     await retry_errored_issues()
     await check_pr_checks()

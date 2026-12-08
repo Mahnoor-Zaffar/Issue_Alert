@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
-import { reTriage, openPR, fetchPRDetails, setClaimed, verifyEligibility, fetchClaimComment } from "../api";
+import { reTriage, openPR, fetchPRDetails, setClaimed, verifyEligibility } from "../api";
 
 function Section({ title, children }) {
   return (
@@ -32,33 +32,15 @@ export default function TriagePanel({ issue, onClose, showToast }) {
   const [copied, setCopied] = useState(false);
   const [eligibility, setEligibility] = useState(issue?.eligibility || null);
   const [verifying, setVerifying] = useState(false);
-  const [claimComment, setClaimComment] = useState("");
 
   useEffect(() => {
     setEligibility(issue?.eligibility || null);
   }, [issue?.id, issue?.eligibility]);
 
-  useEffect(() => {
-    let cancelled = false;
-    setClaimComment("");
-    if (!issue?.id) return undefined;
-    fetchClaimComment(issue.id)
-      .then((data) => {
-        if (!cancelled) setClaimComment(data?.claim_comment || "");
-      })
-      .catch(() => {
-        if (!cancelled) setClaimComment("");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [issue?.id]);
-
   const t = issue?.triage;
   const prUrl = t?.pr_url;
   const prStatus = t?.pr_status;
-  const claimAllowed = eligibility?.status === "eligible" && !eligibility.stale;
-  const assignmentNote = claimAllowed ? t?.claim_comment || "" : "";
+  const assignmentComment = t?.claim_comment || "";
 
   const handleReTriage = useCallback(async () => {
     setRetriaging(true);
@@ -105,37 +87,37 @@ export default function TriagePanel({ issue, onClose, showToast }) {
   }, [prUrl, prDetails, showToast]);
 
   const handleCopyAndOpen = useCallback(() => {
-    if (!claimComment) return;
-    navigator.clipboard.writeText(claimComment).then(() => {
+    if (!assignmentComment) return;
+    navigator.clipboard.writeText(assignmentComment).then(() => {
       window.open(issue.html_url, "_blank");
       showToast?.("Copied & opened — paste your comment on GitHub", "success");
     }).catch(() => {
       showToast?.("Failed to copy", "error");
     });
-  }, [claimComment, issue.html_url, showToast]);
+  }, [assignmentComment, issue.html_url, showToast]);
 
   const handleClaimToggle = useCallback(async () => {
     setClaiming(true);
     try {
       await setClaimed(issue.id, !issue.claimed);
-      if (!issue.claimed && claimComment) {
-        navigator.clipboard.writeText(claimComment).catch(() => {});
+      if (!issue.claimed && assignmentComment) {
+        navigator.clipboard.writeText(assignmentComment).catch(() => {});
       }
       showToast?.(issue.claimed ? "Unclaimed" : "Claimed! Comment copied", "success");
     } catch {
       showToast?.("Failed to update claim", "error");
     }
     setClaiming(false);
-  }, [issue.id, issue.claimed, claimComment, showToast]);
+  }, [issue.id, issue.claimed, assignmentComment, showToast]);
 
   const handleCopy = useCallback(() => {
-    if (!claimComment) return;
-    navigator.clipboard.writeText(claimComment).then(() => {
+    if (!assignmentComment) return;
+    navigator.clipboard.writeText(assignmentComment).then(() => {
       setCopied(true);
       showToast?.("Copied to clipboard", "success");
       setTimeout(() => setCopied(false), 2000);
     });
-  }, [claimComment, showToast]);
+  }, [assignmentComment, showToast]);
 
   const handleVerifyNow = useCallback(async () => {
     setVerifying(true);
@@ -241,16 +223,10 @@ export default function TriagePanel({ issue, onClose, showToast }) {
             {renderMD(t.action_plan)}
           </Section>
 
-          {assignmentNote && (
+          {assignmentComment && (
             <Section title="Assignment comment">
-              <p className="text-[13px] text-ink-muted leading-relaxed">{assignmentNote}</p>
-            </Section>
-          )}
-
-          {claimComment && (
-            <Section title="Claim comment">
               <div className="bg-surface-2 border border-hairline rounded-md p-3">
-                <p className="text-[13px] text-ink-muted leading-relaxed mb-2.5">{claimComment}</p>
+                <p className="text-[13px] text-ink-muted leading-relaxed whitespace-pre-wrap mb-2.5">{assignmentComment}</p>
                 <div className="flex gap-2 flex-wrap">
                   <button
                     onClick={handleCopy}
