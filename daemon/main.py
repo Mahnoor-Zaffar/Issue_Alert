@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import sys
+import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
@@ -787,7 +788,10 @@ async def check_pr_checks() -> None:
 
 
 async def interruptible_sleep(seconds: int) -> bool:
-    for _ in range(seconds):
+    # Wall clock, not asyncio.sleep(seconds): the loop must notice time spent asleep,
+    # otherwise a laptop wake leaves the daemon waiting the full interval again.
+    deadline = time.time() + seconds
+    while time.time() < deadline:
         if is_poll_requested():
             logger.info("Poll requested — running early")
             return True
