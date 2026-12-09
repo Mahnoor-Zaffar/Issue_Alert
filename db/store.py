@@ -151,6 +151,10 @@ def _visible_issue_clauses(
 
     if not show_dismissed:
         clauses.append("i.dismissed = 0")
+    # An issue that a verification later rejected is not claimable any more.
+    clauses.append(
+        "NOT EXISTS (SELECT 1 FROM issue_eligibility e WHERE e.github_id = i.github_id AND e.status = 'rejected')"
+    )
     if bookmarked_only:
         clauses.append("i.bookmarked = 1")
     if not include_stale:

@@ -38,3 +38,28 @@ def test_list_issues_hides_github_issues_older_than_one_day(db):
     visible_github_ids = {row["github_id"] for row in store.list_issues(limit=50)}
 
     assert visible_github_ids == {4}
+
+
+def test_list_issues_hides_issues_rejected_by_claimability(db):
+    now = datetime.now(timezone.utc)
+    fresh = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    expires = (now + timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    store.insert_issue(_issue(10, fresh))
+    store.insert_issue(_issue(11, fresh))
+    store.upsert_eligibility(
+        {
+            "github_id": 11,
+            "status": "rejected",
+            "reason_codes": ["AUTHOR_NOT_MAINTAINER"],
+            "evidence": {},
+            "state_fingerprint": "fp",
+            "verified_at": stamp,
+            "expires_at": expires,
+        }
+    )
+
+    visible_github_ids = {row["github_id"] for row in store.list_issues(limit=50)}
+
+    assert visible_github_ids == {10}
