@@ -32,6 +32,8 @@ def graphql_response(*, archived=None, timeline=True, linked_prs=True):
         "body": "GraphQL body",
         "state": "OPEN",
         "updatedAt": "2026-11-29T00:00:00Z",
+        "authorAssociation": "MEMBER",
+        "author": {"login": "maintainer"},
         "assignees": {"nodes": []},
         "labels": {"nodes": [{"name": "good first issue"}], "pageInfo": {"hasNextPage": False}},
         "comments": {"nodes": [], "pageInfo": {"hasNextPage": False}},
@@ -72,6 +74,8 @@ def rest_responses(*, issue_status=200, issue_state="CLOSED"):
                 "state": issue_state,
                 "title": "REST title",
                 "body": "REST body",
+                "user": {"login": "maintainer"},
+                "author_association": "MEMBER",
                 "assignee": None,
                 "labels": [{"name": "help wanted"}],
             },
@@ -92,6 +96,8 @@ async def test_graphql_wins_over_rest_and_rest_validators_are_stored(monkeypatch
     assert snapshot["issue"]["state"] == "OPEN"
     assert snapshot["issue"]["title"] == "GraphQL title"
     assert snapshot["issue"]["labels"] == ["good first issue"]
+    assert snapshot["issue"]["author_association"] == "MEMBER"
+    assert snapshot["issue"]["author_login"] == "maintainer"
     assert snapshot["issue"]["source"] == "graphql"
     assert snapshot["repository"]["archived"] is False
     assert quota["cache_headers"]["etag"] == '"issue-7"'

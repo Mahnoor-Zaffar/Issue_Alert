@@ -25,6 +25,8 @@ query ClaimabilitySnapshot($owner: String!, $repo: String!, $number: Int!) {
       body
       state
       updatedAt
+      authorAssociation
+      author { login }
       assignees(first: 100) { nodes { id login } }
       labels(first: 100) { nodes { name } pageInfo { hasNextPage endCursor } }
       comments(first: 100) {
@@ -180,13 +182,16 @@ class GitHubSnapshotClient:
             self._from_graphql(graphql, owner, repo, number) if graphql else self._empty_snapshot(owner, repo, number)
         )
         if not self._graphql_complete(snapshot) or graphql is None:
+            # Cached evidence from before the author check has no association; force
+            # a full REST response instead of a 304 that would keep it missing.
+            fresh_needed = ((previous_evidence or {}).get("issue") or {}).get("author_association") is None
             rest_snapshot, rest_quota, _ = await self._rest(
                 owner,
                 repo,
                 number,
                 previous_evidence=previous_evidence,
-                etag=(previous_evidence or {}).get("rest_etag"),
-                last_modified=(previous_evidence or {}).get("rest_last_modified"),
+                etag=None if fresh_needed else (previous_evidence or {}).get("rest_etag"),
+                last_modified=None if fresh_needed else (previous_evidence or {}).get("rest_last_modified"),
             )
             quota["pools"].update(rest_quota.get("pools", {}))
             if rest_quota.get("cache_headers"):
@@ -320,6 +325,8 @@ class GitHubSnapshotClient:
                 "body": issue.get("body"),
                 "state": issue.get("state"),
                 "updated_at": _iso(issue.get("updatedAt")),
+                "author_login": (issue.get("author") or {}).get("login"),
+                "author_association": issue.get("authorAssociation"),
                 "assignee_ids": (
                     [node.get("id") for node in assignees if node.get("id")]
                     if assignees_connection is not None
@@ -348,6 +355,8 @@ class GitHubSnapshotClient:
                 "body": None,
                 "state": None,
                 "updated_at": None,
+                "author_login": None,
+                "author_association": None,
                 "assignee_ids": None,
                 "labels": None,
                 "is_pull_request": None,
@@ -369,6 +378,7 @@ class GitHubSnapshotClient:
                 for value in (
                     issue.get("state"),
                     issue.get("title"),
+                    issue.get("author_association"),
                     issue.get("assignee_ids"),
                     issue.get("labels"),
                     repository.get("archived"),
@@ -499,6 +509,8 @@ class GitHubSnapshotClient:
                 "body": issue.get("body"),
                 "state": issue.get("state"),
                 "updated_at": _iso(issue.get("updated_at")),
+                "author_login": (issue.get("user") or {}).get("login"),
+                "author_association": issue.get("author_association"),
                 "assignee_ids": assignees,
                 "labels": [
                     label.get("name") if isinstance(label, dict) else label
@@ -548,6 +560,8 @@ class GitHubSnapshotClient:
                 "body": issue.get("body"),
                 "state": issue.get("state"),
                 "updated_at": issue.get("updated_at"),
+                "author_login": issue.get("author_login"),
+                "author_association": issue.get("author_association"),
                 "assignee_ids": issue.get("assignee_ids"),
                 "labels": issue.get("labels"),
                 "is_pull_request": issue.get("is_pull_request", False),

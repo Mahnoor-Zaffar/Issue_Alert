@@ -16,6 +16,8 @@ def make_snapshot(**overrides: Any) -> dict[str, Any]:
             "body": "Details",
             "state": "OPEN",
             "updated_at": "2026-11-29T00:00:00.000000Z",
+            "author_login": "maintainer",
+            "author_association": "MEMBER",
             "assignee_ids": [],
             "labels": ["good first issue"],
             "is_pull_request": False,

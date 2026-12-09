@@ -241,6 +241,38 @@ def test_evidence_never_contains_raw_issue_or_comment_bodies():
     assert result["evidence"]["comments"][0]["body_hash"] == policy.body_hash(comment_body)
 
 
+def test_non_maintainer_author_without_endorsement_rejects():
+    result = policy.evaluate_snapshot(make_snapshot(issue={"author_association": "NONE"}), github_id=101)
+    assert result["status"] == "rejected"
+    assert "AUTHOR_NOT_MAINTAINER" in result["reason_codes"]
+
+
+def test_maintainer_endorsement_allows_non_maintainer_author():
+    snapshot = make_snapshot(
+        issue={"author_association": "NONE"},
+        comments=[
+            {
+                "id": "c1",
+                "author_login": "maintainer",
+                "author_association": "OWNER",
+                "body": "Yes, please fix this",
+                "body_hash": policy.body_hash("Yes, please fix this"),
+                "created_at": "2026-11-29T00:01:00Z",
+                "edited": False,
+            }
+        ],
+    )
+    result = policy.evaluate_snapshot(snapshot, github_id=101)
+    assert result["status"] == "eligible"
+    assert result["evidence"]["checks"]["AUTHOR_NOT_MAINTAINER"]["ok"] is True
+
+
+def test_missing_author_association_is_uncertain():
+    result = policy.evaluate_snapshot(make_snapshot(issue={"author_association": None}), github_id=101)
+    assert result["status"] == "uncertain"
+    assert result["reason_codes"] == ["INCOMPLETE_SNAPSHOT"]
+
+
 def test_reason_codes_follow_fixed_vocabulary_and_order():
     """covers: AC-1. Multiple failures still emit one deterministic sequence."""
     result = policy.evaluate_snapshot(
@@ -248,6 +280,7 @@ def test_reason_codes_follow_fixed_vocabulary_and_order():
             issue={
                 "state": "CLOSED",
                 "is_pull_request": True,
+                "author_association": "NONE",
                 "assignee_ids": ["U1"],
                 "labels": [],
             },
@@ -273,4 +306,5 @@ def test_reason_codes_follow_fixed_vocabulary_and_order():
     assert "IS_PULL_REQUEST" in codes
     assert "HAS_ASSIGNEE" in codes
     assert "HAS_COMMENTS" in codes
+    assert "AUTHOR_NOT_MAINTAINER" in codes
     assert "REPO_ARCHIVED" in codes

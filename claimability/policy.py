@@ -9,8 +9,8 @@ from typing import Any
 from config.settings import settings
 from daemon.target_filters import passes_target_filter
 
-SNAPSHOT_VERSION = 1
-FINGERPRINT_VERSION = 1
+SNAPSHOT_VERSION = 2
+FINGERPRINT_VERSION = 2
 
 REASON_CODES = (
     "NOT_OPEN",
@@ -22,6 +22,7 @@ REASON_CODES = (
     "LINKED_PR_CLOSED",
     "LINKED_PR_MERGED",
     "NO_ELIGIBLE_LABEL",
+    "AUTHOR_NOT_MAINTAINER",
     "TOPIC_FILTER_REJECT",
     "REPO_ARCHIVED",
     "CONTRIBUTOR_WORK",
@@ -168,6 +169,7 @@ def build_state_fingerprint(snapshot: dict[str, Any]) -> str:
     payload = {
         "version": FINGERPRINT_VERSION,
         "issue_state": str(issue.get("state") or "").lower(),
+        "author_association": str(issue.get("author_association") or "").upper(),
         "assignee_ids": sorted(str(value) for value in (issue.get("assignee_ids") or [])),
         "labels": canonical_labels(issue.get("labels") or []),
         "comments": comments,
@@ -192,7 +194,7 @@ def snapshot_is_complete(snapshot: dict[str, Any]) -> bool:
         return False
     issue = snapshot.get("issue") or {}
     repository = snapshot.get("repository") or {}
-    required_issue = ("state", "number", "title")
+    required_issue = ("state", "number", "title", "author_association")
     if any(issue.get(field) is None for field in required_issue):
         return False
     if repository.get("full_name") is None or repository.get("archived") is None:
@@ -243,6 +245,8 @@ def _evidence_checks(
     counted_comments: list[dict[str, Any]],
     effective_labels: list[str],
     topic_ok: bool,
+    author_ok: bool,
+    endorsed: bool,
     active_links: list[dict[str, Any]],
     contributor_work: list[str],
     claim_hits: list[dict[str, Any]],
@@ -288,6 +292,15 @@ def _evidence_checks(
             "ok": bool(ELIGIBLE_LABELS & set(effective_labels)),
             "observed": effective_labels,
             "source": "issue_labels",
+        },
+        "AUTHOR_NOT_MAINTAINER": {
+            "ok": author_ok,
+            "observed": {
+                "author_login": issue.get("author_login"),
+                "author_association": issue.get("author_association"),
+                "maintainer_endorsement": endorsed,
+            },
+            "source": "graphql_or_rest",
         },
         "TOPIC_FILTER_REJECT": {"ok": topic_ok, "observed": topic_ok, "source": "target_filters"},
         "REPO_ARCHIVED": {
@@ -398,6 +411,9 @@ def evaluate_snapshot(
             counted_comments.append(entry)
 
     claim_hits = [entry for entry in comment_evidence if entry["matched_pattern_id"]]
+    author_association = str(issue.get("author_association") or "").upper()
+    endorsed = bool(maintainer_comments)
+    author_ok = author_association in MAINTAINER_ASSOCIATIONS or endorsed
     active_links = _active_linked_prs(snapshot)
     link_evidence = []
     for pr in snapshot.get("linked_prs") or []:
@@ -477,6 +493,8 @@ def evaluate_snapshot(
             codes.append("LINKED_PR_MERGED")
     if not ELIGIBLE_LABELS & set(effective_labels):
         codes.append("NO_ELIGIBLE_LABEL")
+    if not author_ok:
+        codes.append("AUTHOR_NOT_MAINTAINER")
     if not topic_ok:
         codes.append("TOPIC_FILTER_REJECT")
     if repository.get("archived") or repository.get("disabled"):
@@ -523,6 +541,8 @@ def evaluate_snapshot(
             "node_id": issue.get("node_id"),
             "state": issue.get("state"),
             "number": issue.get("number"),
+            "author_login": issue.get("author_login"),
+            "author_association": author_association,
             "assignee_ids": issue.get("assignee_ids") or [],
             "labels": effective_labels,
             "source": issue.get("source"),
@@ -533,6 +553,8 @@ def evaluate_snapshot(
             counted_comments=counted_comments,
             effective_labels=effective_labels,
             topic_ok=topic_ok,
+            author_ok=author_ok,
+            endorsed=endorsed,
             active_links=active_links,
             contributor_work=contributor_work,
             claim_hits=claim_hits,
