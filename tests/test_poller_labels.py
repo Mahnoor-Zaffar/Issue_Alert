@@ -1,6 +1,17 @@
 from daemon import poller
 
 
+def test_build_label_query_watches_new_open_issues():
+    from datetime import datetime, timezone
+
+    query = poller.build_label_query("gsoc2027:pre", datetime(2026, 12, 10, tzinfo=timezone.utc))
+
+    assert 'label:"gsoc2027:pre"' in query
+    assert "is:issue" in query
+    assert "is:open" in query
+    assert "created:>=2026-12-10T00:00:00Z" in query
+
+
 def _issue_with_labels(*labels: str) -> dict:
     return {"labels": [{"name": label} for label in labels]}
 

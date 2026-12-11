@@ -273,6 +273,12 @@ def test_missing_author_association_is_uncertain():
     assert result["reason_codes"] == ["INCOMPLETE_SNAPSHOT"]
 
 
+def test_gsoc2027_pre_label_is_eligible():
+    result = policy.evaluate_snapshot(make_snapshot(issue={"labels": ["gsoc2027:pre"]}), github_id=101)
+    assert result["status"] == "eligible"
+    assert result["reason_codes"] == []
+
+
 def test_reason_codes_follow_fixed_vocabulary_and_order():
     """covers: AC-1. Multiple failures still emit one deterministic sequence."""
     result = policy.evaluate_snapshot(

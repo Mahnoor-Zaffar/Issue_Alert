@@ -25,6 +25,10 @@ _CLAIMED_BODY_RE = re.compile(
 
 _GOOD_ISSUE_LABELS = frozenset({"good first issue", "good-first-issue", "help wanted", "help-wanted"})
 
+# Labels watched across every repository, not only curated targets. A label
+# search covers every GSoC organization without maintaining an org list.
+TRACKED_LABELS = ("gsoc2027:pre",)
+
 # Canonical aliases for common label variants used by large repos.
 # Maps variant → canonical preferred label so repos like Twenty, SigNoz,
 # and Strapi surface issues that would otherwise be filtered out.
@@ -169,6 +173,11 @@ def build_org_query(org: str, cutoff: datetime | None = None) -> str:
     if settings.max_issue_comments == 0:
         parts.append("comments:0")
     return " ".join(parts)
+
+
+def build_label_query(label: str, cutoff: datetime | None = None) -> str:
+    cutoff = cutoff or freshness_cutoff_utc()
+    return f'is:issue is:open label:"{label}" {format_created_filter(cutoff)}'
 
 
 def detect_bounty(item: dict[str, Any]) -> dict[str, Any]:
@@ -591,6 +600,28 @@ class GitHubPoller:
     # Max general-feed search requests per cycle; round-robin across all repos.
     _general_batch_size = 22
 
+    async def _fetch_label_issues(self, cutoff: datetime) -> list[dict[str, Any]]:
+        """Watch tracked labels across every repo, no matter the org."""
+        results: list[dict[str, Any]] = []
+        for label in TRACKED_LABELS:
+            items, _, ok = await self._search_pages(build_label_query(label, cutoff), max_pages=1)
+            if not ok:
+                continue
+            for item in items:
+                if not passes_claim_verification(item, cutoff, is_priority=True):
+                    continue
+                issue = await self._normalize_issue(item, is_priority=True)
+                if not is_mostly_english(issue.get("title")) or not is_mostly_english(issue.get("body")):
+                    continue
+                issue["is_priority"] = True
+                issue["is_high_priority"] = True
+                issue["is_small_target"] = False
+                issue["tracked_label"] = label
+                results.append(issue)
+        if results:
+            logger.info("Found %d tracked-label issue(s)", len(results))
+        return results
+
     async def fetch_priority_issues(self) -> list[dict[str, Any]]:
         cutoff = freshness_cutoff_utc()
         repos = get_priority_repos()
@@ -614,7 +645,7 @@ class GitHubPoller:
 
         cooldown_seconds = settings.poll_interval_seconds * 3
         now = time.monotonic()
-        all_issues: list[dict[str, Any]] = []
+        all_issues: list[dict[str, Any]] = await self._fetch_label_issues(cutoff)
         if not hasattr(self, "_last_priority_poll"):
             self._last_priority_poll: dict[str, float] = {}
         for r in batch_repos:
@@ -649,9 +680,12 @@ class GitHubPoller:
                     target_key=r["full_name"],
                 )
             all_issues.extend(repo_issues)
-        if all_issues:
-            logger.info("Found %d priority issue(s)", len(all_issues))
-        return all_issues
+        unique: dict[int, dict[str, Any]] = {}
+        for issue in all_issues:
+            unique.setdefault(issue["github_id"], issue)
+        if unique:
+            logger.info("Found %d priority issue(s)", len(unique))
+        return list(unique.values())
 
     async def _search_pages(self, query: str, max_pages: int | None = None) -> tuple[list[dict[str, Any]], int, bool]:
         pages = max_pages or settings.search_max_pages
