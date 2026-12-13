@@ -111,6 +111,15 @@ def test_namespaced_bug_label_is_eligible():
     assert policy.canonical_labels(["type:bug", "type: bug"]) == ["bug"]
 
 
+def test_enhancement_label_is_eligible():
+    for label in ("enhancement", "type:enhancement"):
+        result = policy.evaluate_snapshot(make_snapshot(issue={"labels": [label]}), github_id=101)
+        assert result["status"] == "eligible"
+        assert "NO_ELIGIBLE_LABEL" not in result["reason_codes"]
+
+    assert policy.canonical_labels(["type: enhancement"]) == ["enhancement"]
+
+
 def test_fingerprint_changes_with_github_state():
     first = policy.build_state_fingerprint(make_snapshot())
     changed = policy.build_state_fingerprint(make_snapshot(issue={"state": "CLOSED"}))

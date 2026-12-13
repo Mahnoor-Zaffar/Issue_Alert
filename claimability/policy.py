@@ -34,7 +34,7 @@ REASON_CODES = (
 )
 
 MAINTAINER_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
-ELIGIBLE_LABELS = frozenset({"good first issue", "help wanted", "bug", "gsoc2027:pre"})
+ELIGIBLE_LABELS = frozenset({"good first issue", "help wanted", "bug", "enhancement", "gsoc2027:pre"})
 LABEL_ALIASES = {
     "good-first-issue": "good first issue",
     "type:good first issue": "good first issue",
@@ -46,11 +46,15 @@ LABEL_ALIASES = {
     "c:bug": "bug",
     "bug:confirmed": "bug",
     "confirmed": "bug",
+    "type:enhancement": "enhancement",
+    "issue:enhancement": "enhancement",
+    "kind:enhancement": "enhancement",
+    "c:enhancement": "enhancement",
 }
 WORK_LABELS = frozenset({"claimed", "in progress", "assigned", "wip"})
 
 _TOPIC_FILTER_VERSION = "target-filters-1"
-_LABEL_CONFIG_VERSION = "eligible-labels-2"
+_LABEL_CONFIG_VERSION = "eligible-labels-3"
 
 
 def utc_now() -> datetime:
