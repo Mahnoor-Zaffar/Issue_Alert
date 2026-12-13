@@ -595,7 +595,7 @@ class GitHubPoller:
                 results.append(issue)
         return results
 
-    _BATCH_SIZE = 10
+    _BATCH_SIZE = 20
 
     # Max general-feed search requests per cycle; round-robin across all repos.
     _general_batch_size = 22
