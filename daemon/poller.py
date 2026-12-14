@@ -630,10 +630,11 @@ class GitHubPoller:
         # High-priority (resume) repos are always polled every cycle.
         high_prio = [r for r in repos if r.get("is_high_priority")]
         rotating = [r for r in repos if not r.get("is_high_priority")]
-        # Sort: orgs first, then repos — so orgs are always polled early
+        # Sort: individual repos first, then orgs — repo issues are verified
+        # on the same cycle they are fetched, so cover them before broad org searches.
 
         def _sort_key(r: dict[str, Any]) -> tuple[bool, str]:
-            return (not bool(r.get("is_org")), r.get("full_name", ""))
+            return (bool(r.get("is_org")), r.get("full_name", ""))
 
         high_prio.sort(key=_sort_key)
         rotating.sort(key=_sort_key)

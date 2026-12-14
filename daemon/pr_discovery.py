@@ -43,7 +43,7 @@ class PRDiscovery:
 
     async def scan_priority_repos(self) -> int:
         """Upsert open PRs from all priority repos. Returns number of scans performed."""
-        repos = [r for r in get_priority_repos() if not r.get("is_org")]
+        repos = [r for r in get_priority_repos() if not r.get("is_org") and r.get("is_high_priority")]
         scanned = 0
         for repo in repos:
             full_name = repo["full_name"]
