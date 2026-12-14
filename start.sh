@@ -2,6 +2,7 @@
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
+export ISSUE_DISCOVERY_WINDOW_MINUTES=4320
 
 PORT="$(.venv/bin/python -c 'from config.settings import settings; print(settings.api_port)')"
 RESET_VIEWED=0
