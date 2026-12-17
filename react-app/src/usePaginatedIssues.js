@@ -39,6 +39,7 @@ export function usePaginatedIssues(filters, isPriority = undefined) {
     queryKey: ["issues", isPriority, page, filterKey],
     queryFn: () => fetcher({ ...buildParams(filters), offset: page * PAGE_SIZE }),
     placeholderData: (prev) => prev,
+    refetchInterval: 30_000,
   });
 
   const issues = query.data?.issues || [];
