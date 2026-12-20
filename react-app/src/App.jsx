@@ -387,6 +387,10 @@ export default function App() {
           }
           return prev;
         });
+        if (isNew) {
+          refetchPriority();
+          refetchGeneral();
+        }
       } else {
         setIssues((prev) => {
           const idx = prev.findIndex((i) => i.id === updated.id);
@@ -407,7 +411,7 @@ export default function App() {
           return prev;
         });
       }
-    }, [autoRefresh, showToast, sendDesktopNotif]),
+    }, [autoRefresh, showToast, sendDesktopNotif, refetchPriority, refetchGeneral]),
     onStatsUpdate: useCallback((s) => setStats(s), []),
     onConnected: useCallback((c) => setConnected(c), []),
   });
