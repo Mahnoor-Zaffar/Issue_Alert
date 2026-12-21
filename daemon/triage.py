@@ -32,16 +32,12 @@ Three or four terse sentences, at most 70 words. Give the concrete change, the c
 and the regression test to add. Do not use code blocks.
 
 Assignment comment:
-A ready-to-post GitHub comment that asks to be assigned. Aim for 200 words, and never go under 180.
-Write four short paragraphs in plain prose, no lists:
-1. Name the issue and the confirmed area (file, function, or module) involved.
-2. Say what you found: expected vs observed behavior, and likely cause when confirmed.
-   For RFC/security/perf/reliability work, name the evidence and the key risk.
-3. Give a broad four-step plan: the change, where it goes, the regression test or validation, and checks to run.
-4. Say you are happy to adjust the approach if maintainers prefer a different direction.
-End with exactly this sentence:
-If no one is currently working on this, I'd be happy to take a look and put together a fix.
-Sound like a careful contributor, not an assistant.
+A ready-to-post GitHub comment that asks to be assigned. 90-140 words.
+Write 2-3 short paragraphs in plain prose, no lists:
+1. State the core problem (expected vs actual) and the key risk/evidence. Name the confirmed area only if known.
+2. Give a tight plan: first slice, where it goes, and how you will validate it (fallback/flag when risk is real).
+3. Ask to be assigned and invite maintainer direction on scope.
+Sound senior and direct. No filler, no "based on my analysis".
 
 Style:
 Do not use emojis or markdown formatting.
