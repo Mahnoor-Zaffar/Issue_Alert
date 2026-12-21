@@ -34,7 +34,49 @@ REASON_CODES = (
 )
 
 MAINTAINER_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
-ELIGIBLE_LABELS = frozenset({"good first issue", "help wanted", "bug", "enhancement", "gsoc2027:pre"})
+ELIGIBLE_LABELS = frozenset(
+    {
+        "good first issue",
+        "help wanted",
+        "bug",
+        "enhancement",
+        "gsoc2027:pre",
+        "research",
+        "investigation",
+        "spike",
+        "rfc",
+        "proposal",
+        "design",
+        "architecture",
+        "security",
+        "performance",
+        "reliability",
+        "resilience",
+        "critical",
+        "high priority",
+        "breaking change",
+        "privacy",
+        "compliance",
+        "infrastructure",
+        "platform",
+        "database",
+        "migration",
+        "epic",
+        "initiative",
+        "core",
+        "internals",
+        "api design",
+        "concurrency",
+        "distributed systems",
+        "accessibility",
+        "developer experience",
+        "tooling",
+        "observability",
+        "technical debt",
+        "refactor",
+        "documentation",
+    }
+)
 LABEL_ALIASES = {
     "good-first-issue": "good first issue",
     "type:good first issue": "good first issue",
@@ -50,11 +92,26 @@ LABEL_ALIASES = {
     "issue:enhancement": "enhancement",
     "kind:enhancement": "enhancement",
     "c:enhancement": "enhancement",
+    "rfc / proposal": "rfc",
+    "feature request": "enhancement",
+    "kind:feature": "enhancement",
+    "type:feature": "enhancement",
+    "kind:documentation": "documentation",
+    "type:documentation": "documentation",
+    "docs": "documentation",
+    "kind:refactor": "refactor",
+    "tech-debt": "technical debt",
+    "tech debt": "technical debt",
+    "dx": "developer experience",
+    "a11y": "accessibility",
+    "perf": "performance",
+    "arch": "architecture",
+    "sec": "security",
 }
 WORK_LABELS = frozenset({"claimed", "in progress", "assigned", "wip"})
 
 _TOPIC_FILTER_VERSION = "target-filters-1"
-_LABEL_CONFIG_VERSION = "eligible-labels-3"
+_LABEL_CONFIG_VERSION = "eligible-labels-4"
 
 
 def utc_now() -> datetime:

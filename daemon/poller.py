@@ -23,7 +23,50 @@ _CLAIMED_BODY_RE = re.compile(
     re.IGNORECASE,
 )
 
-_GOOD_ISSUE_LABELS = frozenset({"good first issue", "good-first-issue", "help wanted", "help-wanted"})
+_GOOD_ISSUE_LABELS = frozenset(
+    {
+        "good first issue",
+        "good-first-issue",
+        "help wanted",
+        "help-wanted",
+        "bug",
+        "enhancement",
+        "research",
+        "investigation",
+        "spike",
+        "rfc",
+        "proposal",
+        "design",
+        "architecture",
+        "security",
+        "performance",
+        "reliability",
+        "resilience",
+        "critical",
+        "high priority",
+        "breaking change",
+        "privacy",
+        "compliance",
+        "infrastructure",
+        "platform",
+        "database",
+        "migration",
+        "epic",
+        "initiative",
+        "core",
+        "internals",
+        "api design",
+        "concurrency",
+        "distributed systems",
+        "accessibility",
+        "developer experience",
+        "tooling",
+        "observability",
+        "technical debt",
+        "refactor",
+        "documentation",
+    }
+)
 
 # Labels watched across every repository, not only curated targets. A label
 # search covers every GSoC organization without maintaining an org list.

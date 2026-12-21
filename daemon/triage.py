@@ -35,8 +35,9 @@ Assignment comment:
 A ready-to-post GitHub comment that asks to be assigned. Aim for 200 words, and never go under 180.
 Write four short paragraphs in plain prose, no lists:
 1. Name the issue and the confirmed area (file, function, or module) involved.
-2. Say what you found: the expected and observed behavior, and the likely cause when confirmed.
-3. Give a broad four-step plan: the change, where it goes, the regression test, and the checks you will run.
+2. Say what you found: expected vs observed behavior, and likely cause when confirmed.
+   For RFC/security/perf/reliability work, name the evidence and the key risk.
+3. Give a broad four-step plan: the change, where it goes, the regression test or validation, and checks to run.
 4. Say you are happy to adjust the approach if maintainers prefer a different direction.
 End with exactly this sentence:
 If no one is currently working on this, I'd be happy to take a look and put together a fix.
