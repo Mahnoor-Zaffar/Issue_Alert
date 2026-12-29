@@ -628,8 +628,9 @@ class GitHubPoller:
         queries (query provided) falls back to the search API.
         """
         if query is not None:
-            # Org query — must use search API
-            items, _, ok = await self._search_pages(query, max_pages=max_pages)
+            # Org query — search API; sort by creation so fresh issues are not
+            # buried under older high-interaction ones.
+            items, _, ok = await self._search_pages(query, max_pages=max_pages, sort="created")
         else:
             items, ok = await self._fetch_repo_issues_rest(full_name, cutoff, max_pages=max_pages)
         if not ok:
