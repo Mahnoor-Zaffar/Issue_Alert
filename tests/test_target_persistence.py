@@ -48,10 +48,21 @@ def test_ui_added_general_targets_survive_daemon_resync(db):
 
 def test_purge_keeps_issues_from_org_targets(db):
     store.replace_priority_repos(["OpenMS"])
+    old = _issue(2, "untracked/repo")
+    old["created_at"] = "2020-01-01T00:00:00Z"
     store.insert_issue(_issue(1, "OpenMS/OpenMS-benchmarking"))
-    store.insert_issue(_issue(2, "untracked/repo"))
+    store.insert_issue(old)
 
     assert store.purge_untracked_repo_issues() == 1
     with store.get_connection() as conn:
         remaining = {r["repo_full_name"] for r in conn.execute("SELECT repo_full_name FROM issues")}
     assert remaining == {"OpenMS/OpenMS-benchmarking"}
+
+
+def test_purge_keeps_fresh_label_discovered_issues(db):
+    store.replace_priority_repos(["OpenMS"])
+    fresh = _issue(3, "label-discovered/repo")
+    fresh["created_at"] = "2099-01-01T00:00:00Z"
+    store.insert_issue(fresh)
+
+    assert store.purge_untracked_repo_issues() == 0

@@ -872,10 +872,16 @@ def purge_untracked_repo_issues() -> int:
         tracked.append("repo_full_name LIKE ?")
         params.append(f"{owner}/%")
 
+    # Label discovery watches repos outside the tracked set, so only purge
+    # issues that are already outside the visible freshness window.
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=settings.issue_discovery_window_minutes)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
     with get_connection() as conn:
         cursor = conn.execute(
-            "DELETE FROM issues WHERE bookmarked = 0 AND NOT (" + " OR ".join(tracked) + ")",
-            params,
+            "DELETE FROM issues WHERE bookmarked = 0 AND (github_created_at IS NULL OR github_created_at < ?) "
+            "AND NOT (" + " OR ".join(tracked) + ")",
+            [cutoff, *params],
         )
         return cursor.rowcount
 
