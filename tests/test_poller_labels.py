@@ -10,6 +10,13 @@ def test_build_label_query_watches_new_open_issues():
     assert "is:issue" in query
     assert "is:open" in query
     assert "created:>=2026-12-10T00:00:00Z" in query
+    from config.settings import settings
+
+    assert f"comments:<={settings.max_issue_comments}" in query
+
+
+def test_tracked_labels_cover_high_signal_research_and_architecture():
+    assert {"rfc", "research", "architecture", "performance", "security", "reliability"} <= set(poller.TRACKED_LABELS)
 
 
 def _issue_with_labels(*labels: str) -> dict:

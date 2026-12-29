@@ -608,7 +608,7 @@ async def poll_cycle(
     priority_new = 0
 
     for issue_data in all_priority:
-        if not issue_data.get("tracked_label") and not matches_language_preference(issue_data, get_preferences()):
+        if not matches_language_preference(issue_data, get_preferences()):
             mark_issue_seen(issue_data["github_id"])
             continue
         if not _passes_quality_gate(issue_data):

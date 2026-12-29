@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 import time
@@ -7,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from claimability.policy import MAINTAINER_ASSOCIATIONS
 from config.settings import settings
 from daemon.rate_limiter import GitHubRateLimiter
 from daemon.target_filters import filter_key_for_repo, passes_target_filter
@@ -68,9 +70,24 @@ _GOOD_ISSUE_LABELS = frozenset(
     }
 )
 
-# Labels watched across every repository, not only curated targets. A label
-# search covers every GSoC organization without maintaining an org list.
-TRACKED_LABELS = ("gsoc2027:pre",)
+# High-signal labels watched across every repository, not only curated targets.
+# This is discovery only; claimability still gates every issue before display.
+TRACKED_LABELS = (
+    "gsoc2027:pre",
+    "rfc",
+    "research",
+    "architecture",
+    "proposal",
+    "design",
+    "performance",
+    "reliability",
+    "security",
+    "investigation",
+    "spike",
+    "observability",
+    "concurrency",
+    "accessibility",
+)
 
 # Canonical aliases for common label variants used by large repos.
 # Maps variant → canonical preferred label so repos like Twenty, SigNoz,
@@ -220,7 +237,8 @@ def build_org_query(org: str, cutoff: datetime | None = None) -> str:
 
 def build_label_query(label: str, cutoff: datetime | None = None) -> str:
     cutoff = cutoff or freshness_cutoff_utc()
-    return f'is:issue is:open label:"{label}" {format_created_filter(cutoff)}'
+    comments = "comments:0" if settings.max_issue_comments == 0 else f"comments:<={settings.max_issue_comments}"
+    return f'is:issue is:open label:"{label}" {comments} {format_created_filter(cutoff)}'
 
 
 def detect_bounty(item: dict[str, Any]) -> dict[str, Any]:
@@ -644,23 +662,55 @@ class GitHubPoller:
     _general_batch_size = 22
 
     async def _fetch_label_issues(self, cutoff: datetime) -> list[dict[str, Any]]:
-        """Watch tracked labels across every repo, no matter the org."""
-        results: list[dict[str, Any]] = []
+        """Watch high-signal labels across every repo, no matter the org."""
+        candidates: list[tuple[dict[str, Any], str]] = []
+        seen: set[int] = set()
         for label in TRACKED_LABELS:
-            items, _, ok = await self._search_pages(build_label_query(label, cutoff), max_pages=1)
+            items, _, ok = await self._search_pages(build_label_query(label, cutoff), max_pages=1, sort="created")
             if not ok:
                 continue
             for item in items:
+                if item["id"] in seen:
+                    continue
                 if not passes_claim_verification(item, cutoff, is_priority=True):
                     continue
-                issue = await self._normalize_issue(item, is_priority=True)
-                if not is_mostly_english(issue.get("title")) or not is_mostly_english(issue.get("body")):
+                if not has_good_issue_label(item):
                     continue
-                issue["is_priority"] = True
-                issue["is_high_priority"] = True
-                issue["is_small_target"] = False
-                issue["tracked_label"] = label
-                results.append(issue)
+                association = str(item.get("author_association") or "").upper()
+                # Without a maintainer comment there can be no endorsement, so
+                # non-maintainer authors cannot pass claimability.
+                if association not in MAINTAINER_ASSOCIATIONS and not item.get("comments"):
+                    continue
+                seen.add(item["id"])
+                candidates.append((item, label))
+
+        repos = {
+            item["repository_url"].rsplit("/", 2)[-2] + "/" + item["repository_url"].rsplit("/", 1)[-1]
+            for item, _ in candidates
+        }
+        if repos:
+            semaphore = asyncio.Semaphore(10)
+
+            async def warm(repo: str) -> None:
+                async with semaphore:
+                    await self._fetch_repo_info(repo)
+
+            await asyncio.gather(*(warm(repo) for repo in repos), return_exceptions=True)
+
+        prefs = get_preferences()
+        min_stars = prefs.get("min_stars", settings.min_repo_stars)
+        results: list[dict[str, Any]] = []
+        for item, label in candidates:
+            issue = await self._normalize_issue(item, is_priority=True)
+            if issue["repo_stars"] < min_stars or not matches_language_preference(issue, prefs):
+                continue
+            if not is_mostly_english(issue.get("title")) or not is_mostly_english(issue.get("body")):
+                continue
+            issue["is_priority"] = True
+            issue["is_high_priority"] = True
+            issue["is_small_target"] = False
+            issue["tracked_label"] = label
+            results.append(issue)
         if results:
             logger.info("Found %d tracked-label issue(s)", len(results))
         return results
@@ -731,14 +781,16 @@ class GitHubPoller:
             logger.info("Found %d priority issue(s)", len(unique))
         return list(unique.values())
 
-    async def _search_pages(self, query: str, max_pages: int | None = None) -> tuple[list[dict[str, Any]], int, bool]:
+    async def _search_pages(
+        self, query: str, max_pages: int | None = None, *, sort: str = "interactions"
+    ) -> tuple[list[dict[str, Any]], int, bool]:
         pages = max_pages or settings.search_max_pages
         all_items: list[dict[str, Any]] = []
         total_count = 0
         any_success = False
 
         for page in range(1, pages + 1):
-            items, page_total, page_ok = await self._fetch_page(query, page)
+            items, page_total, page_ok = await self._fetch_page(query, page, sort=sort)
             if page_ok:
                 any_success = True
             if page == 1:
@@ -751,12 +803,14 @@ class GitHubPoller:
 
         return all_items, total_count, any_success
 
-    async def _fetch_page(self, query: str, page: int) -> tuple[list[dict[str, Any]], int, bool]:
+    async def _fetch_page(
+        self, query: str, page: int, *, sort: str = "interactions"
+    ) -> tuple[list[dict[str, Any]], int, bool]:
         await self._rate_limiter.wait_if_needed()
 
         params = {
             "q": query,
-            "sort": "interactions",
+            "sort": sort,
             "order": "desc",
             "per_page": settings.search_per_page,
             "page": page,
@@ -795,6 +849,7 @@ class GitHubPoller:
             return self._repo_cache[repo_full_name]
 
         try:
+            # Core API (5000/hr), not the 30/min search API — no search spacing needed.
             response = await self._client.get(f"/repos/{repo_full_name}")
             self._rate_limiter.update_from_headers(response.headers)
             if response.status_code == 200:
