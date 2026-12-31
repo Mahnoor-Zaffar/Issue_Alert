@@ -1,6 +1,8 @@
-# GitHub Issue & PR Triage System
+# Issue Alert
 
-A production-grade, local-first observability platform for discovering, enriching, triaging, and **reviewing** open-source work across GitHub. The system continuously monitors a configurable corpus of repositories and organizations, extracts repository context, and generates AI-assisted triage reports and PR reviews — delivered through a real-time single-page application with a REST + SSE surface.
+**GitHub Issue & PR Triage System**
+
+A local-first tool that finds open GitHub issues, checks whether each one is still claimable, and drafts triage reports with an LLM. The system continuously monitors a configurable corpus of repositories and organizations, extracts repository context, and generates AI-assisted triage reports and PR reviews — delivered through a real-time single-page application with a REST + SSE surface.
 
 [![Deploy GitHub Pages](https://github.com/Mahnoor-Zaffar/Issue_Alert/actions/workflows/pages.yml/badge.svg)](https://github.com/Mahnoor-Zaffar/Issue_Alert/actions/workflows/pages.yml)
 
