@@ -53,7 +53,7 @@ def test_claimability_defaults_keep_shadow_mode_and_spec_budgets():
     assert config.api_port == 8090
 
 
-def test_discovery_defaults_are_one_day():
+def test_discovery_defaults():
     config = Settings(**base_values())
 
     assert config.issue_discovery_window_minutes == 4320
