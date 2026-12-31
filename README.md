@@ -13,6 +13,8 @@ A local-first tool that finds open GitHub issues, checks whether each one is sti
 - [Overview](#overview)
 - [Service topology](#service-topology)
 - [Claimability engine](#claimability-engine)
+- [Failure handling](#failure-handling)
+- [Security and reliability decisions](#security-and-reliability-decisions)
 - [Features](#features)
 - [Tech Stack](#tech-stack)
 - [Prerequisites](#prerequisites)
@@ -20,6 +22,8 @@ A local-first tool that finds open GitHub issues, checks whether each one is sti
 - [Configuration](#configuration)
 - [Project Structure](#project-structure)
 - [API Reference](#api-reference)
+- [Testing](#testing)
+- [Performance](#performance)
 - [Operations](#operations)
 - [Troubleshooting](#troubleshooting)
 - [License](#license)
@@ -37,18 +41,40 @@ The platform is architected as **two cooperating services** that communicate thr
 | **Daemon** | Dedicated background worker that polls the GitHub Search/Pulls API, deduplicates incoming work, extracts repository context, invokes a configurable LLM for triage and PR review, and persists results. |
 | **API + Dashboard** | FastAPI backend serving a React 19 / Tailwind CSS v4 SPA. Exposes a versioned REST surface plus a Server-Sent Events (SSE) stream for live updates. |
 
+```mermaid
+flowchart TB
+    GitHub["GitHub<br/>GraphQL, REST, webhooks"]
+    LLM["OpenAI-compatible LLM"]
+
+    subgraph Daemon["Daemon process"]
+        Poller["Poller<br/>dedupe, target filters"]
+        Engine["Claimability engine<br/>deterministic policy"]
+        Triage["Triage and PR review workers"]
+        Notify["Notifier"]
+        Poller --> Engine
+        Engine -->|eligible| Triage
+        Engine -->|fresh and eligible| Notify
+    end
+
+    subgraph API["API process, loopback only"]
+        Routes["FastAPI<br/>REST, SSE, webhook receiver"]
+        PanelEngine["Claimability engine"]
+        Routes --> PanelEngine
+    end
+
+    DB[("SQLite, WAL mode<br/>issues, decisions, events, queues")]
+
+    Browser["React dashboard"] <-->|REST and SSE| Routes
+    GitHub -->|signed webhook| Routes
+    GitHub --> PanelEngine
+    GitHub --> Poller
+    GitHub --> Engine
+    Triage <--> LLM
+    API <--> DB
+    Daemon <--> DB
 ```
-┌─────────────────┐   poll / triage / review   ┌──────────────────┐
-│  daemon/         │ ─────────────────────────► │  data/triage.db  │
-│  (background)    │                            │  (SQLite WAL)    │
-└─────────────────┘                            └────────┬─────────┘
-                                                        │ read
-                                                        ▼
-┌─────────────────┐        SSE + REST           ┌──────────────────┐
-│  Browser         │ ◄───────────────────────── │  api/ + static/  │
-│  Dashboard       │                            │  (FastAPI)       │
-└─────────────────┘                            └──────────────────┘
-```
+
+The processes share no memory. Either one can restart without losing queued work, because queues and decisions live in SQLite.
 
 ### Ingestion Pipeline
 
@@ -97,7 +123,87 @@ flowchart TD
     L --> M["Pending, sent or failed event"]
 ```
 
-A stable fingerprint reuses a fresh cached result on the next poll. A changed fingerprint or an explicit Verify now request forces a new check, with refresh limited to one forced check per issue per 60 seconds. Claim comments use a dedicated endpoint that forces a fresh check and returns text only when the result is eligible and fresh. Alerts are deduplicated by issue, fingerprint and channel, so a return to an older fingerprint can notify again. The engine is authoritative in both modes: with cutover off the legacy check still runs for comparison, mismatches are logged, and alerts stay suppressed. The language model is not involved in eligibility, and no path writes to a third party repository.
+A stable fingerprint reuses a fresh cached result on the next poll. A changed fingerprint or an explicit Verify now request forces a new check, with refresh limited to one forced check per issue per 60 seconds. Claim comments use a dedicated endpoint that forces a fresh check and returns text only when the result is eligible and fresh. Alerts are deduplicated by issue, fingerprint and channel, so a return to an older fingerprint can notify again. The engine is authoritative in both modes: with cutover off the legacy check still runs for comparison, mismatches are logged, and alerts stay suppressed. The language model is not involved in eligibility, and the engine never writes to a third party repository. Posting a review or opening a draft pull request is a separate action that a user starts.
+
+### One verification
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant E as Engine
+    participant D as SQLite
+    participant G as GitHub
+    C->>E: verify(issue)
+    E->>E: take this issue's lock
+    E->>D: read stored decision
+    alt still fresh
+        E-->>C: cached decision
+    else stale, forced or missing
+        E->>E: check quota reserve
+        loop up to 3 attempts
+            E->>G: GraphQL snapshot, REST for gaps
+        end
+        alt complete snapshot
+            E->>E: apply policy
+        else failed or incomplete
+            E->>E: mark uncertain
+        end
+        E->>D: save decision and event in one transaction
+        E-->>C: decision with reason codes
+    end
+```
+
+---
+
+## Failure handling
+
+The engine has one rule: **if it can't prove an issue is claimable, it says `uncertain`**. An uncertain issue never triggers an alert or a claim comment.
+
+| Failure | What the system does | Test |
+| --- | --- | --- |
+| GitHub times out or returns an error | Up to 3 attempts with backoff and jitter, then `uncertain` | `test_failed_verification_is_uncertain` |
+| GraphQL answers with gaps | REST fills the missing fields. If that fails too, the result is `uncertain` | `test_rest_failure_after_graphql_gap_is_uncertain` |
+| Token rejected or secondary rate limit hit | Stops at once instead of retrying into a longer block | |
+| Quota falls to the 30% reserve | Returns `uncertain` without calling GitHub | `test_reserve_exhaustion_is_uncertain_without_a_github_call` |
+| Stored decision expires | It reads as stale, and the claim comment is hidden | `test_stale_detail_shows_warning_and_hides_prepared_comment` |
+| Two callers check the same issue | A lock per issue lets the second reuse the first result, within one process | |
+| Issue changes just before an alert | A fresh check runs immediately before sending | `test_dispatch_forces_fresh_check_and_dedupes_by_fingerprint` |
+| One alert channel fails | The failure is recorded, and that channel can retry without repeating the others | `test_failed_channel_can_retry_after_another_channel_succeeds` |
+| LLM is rate limited or unreachable | Up to 3 tries, then the issue is marked `error` and retried later, at most 3 times | |
+| The review model fails | Eligibility is unaffected, because no model takes part in it | `test_degraded_review_model_does_not_change_eligibility` |
+
+**Example: GitHub is unreachable**
+
+```json
+{
+  "status": "uncertain",
+  "reason_codes": ["VERIFICATION_FAILED"],
+  "prepared_claim_comment": null
+}
+```
+
+The cost is a missed opportunity. The alternative is commenting on an issue someone else already took.
+
+---
+
+## Security and reliability decisions
+
+| Decision | Why | Trade-off |
+| --- | --- | --- |
+| Deterministic policy, no LLM in eligibility | The same GitHub state always gives the same answer, with reason codes | New rules need code |
+| Cutover flag, off by default | The engine runs beside the old check and logs mismatches before it can send alerts | Two code paths until cutover |
+| SQLite in WAL mode, 5 s busy timeout | Two local processes can share it with no server to run | One writer at a time, one machine |
+| Decision and audit event saved in one transaction | History can't disagree with the current state | Each decision costs two writes |
+| 30% of every GitHub quota pool kept in reserve | Discovery can't starve verification | Checks pause earlier than GitHub requires |
+| API binds to `127.0.0.1` | It has no login, so it must not face a network | Remote access needs your own authenticated proxy |
+| Webhooks verified with HMAC-SHA256 | Forged events are rejected with a constant-time comparison | Only enforced when `GITHUB_WEBHOOK_SECRET` is set, so always set it |
+| Issue and comment text kept out of decision evidence and logs | Third-party text isn't copied into the audit trail | Debugging needs a look at GitHub |
+
+**Known limits**
+
+- The local API has no authentication. Don't expose port 8090, and use a token with the least access you need.
+- LLM calls use the SDK's default timeout, so a stalled provider can hold up the triage queue.
+- `open-pr` can append suggested code when it doesn't match the file. Review and test every draft before asking a maintainer to look at it.
 
 ---
 
@@ -134,7 +240,7 @@ A stable fingerprint reuses a fresh cached result on the next poll. A changed fi
 
 | Layer | Technology |
 |-------|------------|
-| Backend | Python 3.11+, FastAPI, uvicorn |
+| Backend | Python 3.14+, FastAPI, uvicorn |
 | Persistence | SQLite (WAL mode) |
 | GitHub | GraphQL API, Search API, Pulls API, Contents API, webhooks |
 | AI | OpenAI / OpenRouter (`gpt-4o-mini` default) |
@@ -147,7 +253,7 @@ A stable fingerprint reuses a fresh cached result on the next poll. A changed fi
 
 ## Prerequisites
 
-- **Python 3.11+** with `venv`
+- **Python 3.14+** with `venv`
 - **Node.js 20+** with npm
 - **GitHub Personal Access Token** with `public_repo` scope (or equivalent read access)
 - **LLM API key** — [OpenRouter](https://openrouter.ai/) recommended
@@ -217,7 +323,7 @@ Environment-driven configuration via `.env` (see `.env.example`):
 | `LLM_MODEL` | No | `gpt-4o-mini` | Triage / review model |
 | `LLM_BASE_URL` | No | `https://openrouter.ai/api/v1` | OpenAI-compatible base URL |
 | `POLL_INTERVAL_SECONDS` | No | `1800` | Poll cadence |
-| `ISSUE_DISCOVERY_WINDOW_MINUTES` | No | `1440` | Discovery window for GitHub created issues (24 hours) |
+| `ISSUE_DISCOVERY_WINDOW_MINUTES` | No | `4320` | Discovery window for GitHub created issues (72 hours). `.env.example` sets `1440` |
 | `ISSUE_LONG_WINDOW_MINUTES` | No | `1440` | Long window target setting, now the same 24 hour rule |
 | `SEARCH_LOOKBACK_MINUTES` | No | `1440` | Search lookback window (24 hours) |
 | `MAX_ISSUE_COMMENTS` | No | `3` | Legacy discovery prefilter. Claimability uses a zero comment threshold |
@@ -271,6 +377,7 @@ Issue_Alert/
 ├── data/                      # Runtime data (gitignored)
 ├── docs/                      # GitHub Pages build output
 ├── scripts/
+│   ├── benchmark.py           # Offline performance benchmark
 │   ├── build_pages.sh
 │   └── reset_db.py
 ├── start.sh / stop.sh / status.sh
@@ -328,6 +435,56 @@ Triage reports are structured to be immediately actionable:
 - **Claim comment** — a prepared GitHub comment to signal intent
 
 Reports are grounded in the extracted repository context; the system refuses to speculate where evidence is insufficient.
+
+---
+
+## Testing
+
+Results from a clean checkout on 31 December 2026, using Python 3.14.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Test suite | `python -m pytest -q` | 90 passed |
+| Lint | `ruff check .` | No issues |
+
+```bash
+GITHUB_TOKEN=test LLM_API_KEY=test python -m pytest -q
+```
+
+The tests use temporary databases and fake GitHub and LLM clients, so dummy keys are enough. If you have a `.env` file, move it aside first: its values override the defaults that some tests check.
+
+| Area | Test files |
+| --- | --- |
+| Eligibility rules and reason codes | `test_claimability_policy.py` |
+| Retries, quota, caching, alerts | `test_claimability_service.py` |
+| GraphQL and REST merging | `test_claimability_snapshot.py` |
+| Localhost-only endpoints, stale results | `test_claimability_api.py` |
+| Migrations | `test_claimability_migration.py` |
+| Discovery, queues, notifications | the remaining files in `tests/` |
+
+---
+
+## Performance
+
+These numbers measure the engine and database only. GitHub and LLM calls are replaced by an instant fake, so **network time is not included** and will dominate in practice.
+
+| Workload | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Policy decision | 0.050 ms | 0.079 ms | 0.092 ms |
+| Verify, new decision stored | 3.69 ms | 4.17 ms | 4.60 ms |
+| Verify, fresh result reused | 0.403 ms | 0.504 ms | 0.552 ms |
+| Feed page of 50 from 5,000 issues | 4.51 ms | 4.78 ms | 5.13 ms |
+
+Second of three runs on 31 December 2026: 2 vCPU at 2.6 GHz, Python 3.14, SQLite in a temporary directory. Samples per row: 5,000, 500, 500 and 200.
+
+- **The policy itself is almost free.** Nearly all of a new decision's cost is reading and writing SQLite.
+- **Reusing a fresh result is about 9 times faster** than storing a new one, and it saves a GitHub call.
+
+Reproduce it with [`scripts/benchmark.py`](scripts/benchmark.py). It needs no token, makes no network calls and never touches `./data`:
+
+```bash
+python -m scripts.benchmark              # JSON output, --help for options
+```
 
 ---
 

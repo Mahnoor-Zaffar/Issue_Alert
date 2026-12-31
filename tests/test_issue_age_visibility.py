@@ -25,7 +25,8 @@ def _issue(github_id: int, created_at: str, **flags: bool) -> dict:
     }
 
 
-def test_list_issues_hides_github_issues_older_than_one_day(db):
+def test_list_issues_hides_github_issues_older_than_the_window(db, monkeypatch):
+    monkeypatch.setattr(settings, "issue_discovery_window_minutes", 1440)
     now = datetime.now(timezone.utc)
     old = (now - timedelta(hours=25)).strftime("%Y-%m-%dT%H:%M:%SZ")
     fresh = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
